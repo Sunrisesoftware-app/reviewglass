@@ -195,10 +195,22 @@ pub fn command<T>(
 ) -> T {
     let t0 = Instant::now();
     let outer = IN_FLIGHT.lock().replace((name, t0));
-    let out = body();
+    let out = timed(name, body, detail);
     *IN_FLIGHT.lock() = outer;
+    max_into(&MINUTE.cmd_max_us, t0.elapsed());
+    out
+}
+
+/// Time a command that runs off the main thread: a slow one is written as `command`
+/// writes it, but a hang of the main thread is never blamed on it.
+pub fn timed<T>(
+    name: &'static str,
+    body: impl FnOnce() -> T,
+    detail: impl FnOnce(&T) -> String,
+) -> T {
+    let t0 = Instant::now();
+    let out = body();
     let took = t0.elapsed();
-    max_into(&MINUTE.cmd_max_us, took);
     if took >= CMD_SLOW {
         note(
             "cmd",
@@ -420,6 +432,8 @@ mod tests {
             inside.1
         );
         assert_eq!(in_flight(), "cmd=none");
+        // A command off the main thread is not what the main thread waits in.
+        assert_eq!(timed("aside", in_flight, |_| String::new()), "cmd=none");
     }
 
     #[test]
