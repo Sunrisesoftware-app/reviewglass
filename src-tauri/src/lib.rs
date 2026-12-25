@@ -16,7 +16,6 @@ mod follow_session;
 mod frame;
 mod glass;
 pub mod integration;
-mod measure;
 mod notifier;
 mod panel;
 mod picture;
@@ -272,8 +271,6 @@ pub fn run() {
             follow_session::follow_session_state,
             follow_session::follow_session_set,
             glass::hotkey_set_toggle,
-            glass::follow_log_set,
-            glass::glass_log,
             panel::panel_usage,
             panel::panel_show,
             panel::alerts_get,

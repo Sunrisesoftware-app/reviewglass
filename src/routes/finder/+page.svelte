@@ -39,40 +39,35 @@
 {/if}
 
 <style>
-  :global(html, body) {
-    margin: 0;
-    background: transparent;
-    overflow: hidden;
-  }
   /* The Follow colour, the same as the glass's own border: the frame on screen and
      the glass are one rectangle. Drawn inside the window so it lies exactly on the
-     source rectangle's edge; a faint outer halo lifts it off light and dark alike. */
+     source rectangle's edge. The dark line inside it carries the shape on a light
+     ground, where the yellow alone is 1.5:1. */
   .frame,
-  .box {
+  .box,
+  .pane {
     box-sizing: border-box;
-    border: 2px solid rgba(255, 200, 0, 0.85);
+    border: 2px solid var(--follow);
     border-radius: 3px;
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.65);
     pointer-events: none;
   }
   .frame {
     width: 100vw;
     height: 100vh;
   }
-  /* The locked pane: quieter than the box, so the eye finds the box first. */
+  /* The locked pane: thinner than the box, so the eye finds the box first. */
   .pane {
     position: fixed;
     inset: 0;
-    box-sizing: border-box;
-    border: 1px solid rgba(255, 200, 0, 0.6);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
-    pointer-events: none;
+    border-width: 1px;
+    border-radius: 0;
   }
   .box {
     position: fixed;
   }
+  /* Held: the shape says it (dashed), not a fainter colour. */
   .box.covered {
     border-style: dashed;
-    border-color: rgba(255, 200, 0, 0.5);
   }
 </style>

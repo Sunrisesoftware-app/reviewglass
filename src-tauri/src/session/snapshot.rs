@@ -21,6 +21,11 @@ use super::payload::{Pr, PromptCache, RateLimits, StatusLine};
 pub enum Surface {
     Desktop,
     Cli,
+    /// Print mode, `claude -p` (`entrypoint: sdk-cli`): a run that answers and ends. Its
+    /// hooks fire, so its edits reach the Diff tab, but it renders no status line (spec
+    /// 4.1, measured): it reports no model, context, cost or quota, and it can never feed
+    /// the account gauge.
+    Print,
     Unknown,
 }
 
@@ -32,6 +37,7 @@ impl Surface {
         match entrypoint {
             "claude-desktop" => Self::Desktop,
             "cli" => Self::Cli,
+            "sdk-cli" => Self::Print,
             _ => Self::Unknown,
         }
     }
@@ -194,6 +200,7 @@ mod tests {
     fn entrypoint_maps_to_surface_and_anything_new_is_unknown() {
         assert_eq!(Surface::from_entrypoint("claude-desktop"), Surface::Desktop);
         assert_eq!(Surface::from_entrypoint("cli"), Surface::Cli);
+        assert_eq!(Surface::from_entrypoint("sdk-cli"), Surface::Print);
         assert_eq!(Surface::from_entrypoint("sdk"), Surface::Unknown);
         assert_eq!(Surface::from_entrypoint(""), Surface::Unknown);
     }

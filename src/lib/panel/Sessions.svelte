@@ -35,7 +35,34 @@
     return () => clearInterval(t);
   });
 
-  let { usage, failure }: { usage: UsageView | null; failure: string | null } = $props();
+  let {
+    usage,
+    failure,
+    openSettings,
+  }: { usage: UsageView | null; failure: string | null; openSettings: () => void } = $props();
+
+  /** Whether Claude Code's settings run ReviewGlass's status line, the gauge's only
+   *  source; null until read. Without it "start a CLI session" would be advice that does
+   *  not work, so an absent gauge says to connect first. Read when the tab opens:
+   *  connecting happens on another tab. */
+  let wired = $state<boolean | null>(null);
+  $effect(() => {
+    invoke<{
+      status_line: { kind: string };
+      disable_all_hooks: boolean;
+      collectors: { name: string; installed: boolean }[];
+    }>("integration_state")
+      .then((i) => {
+        wired =
+          i.status_line.kind === "ours" &&
+          !i.disable_all_hooks &&
+          i.collectors.some((c) => c.name.includes("statusline") && c.installed);
+      })
+      .catch(() => (wired = null));
+  });
+  /** A status line has reached ReviewGlass from a running session. */
+  const reporting = $derived((usage?.sessions ?? []).some((s) => s.origin !== "transcript"));
+  const printing = $derived((usage?.sessions ?? []).some((s) => s.surface === "print"));
 
   /** The chosen session is not in the table now (ended, or its record aged out). */
   const chosenUnlisted = $derived(
@@ -86,6 +113,7 @@
   const SURFACE: Record<string, string> = {
     desktop: "Desktop",
     cli: "CLI",
+    print: "claude -p",
     unknown: "unknown",
   };
 
@@ -136,14 +164,31 @@
           Reported by one CLI session.
         {/if}
       </p>
+    {:else if usage.quota.absence && wired === false && !reporting}
+      <!-- No session can feed the gauge until the status line is set up (adr.rg.038). -->
+      <p class="state">
+        <strong>No quota to show: ReviewGlass's status line is not set up in Claude Code.</strong>
+        The 5-hour and 7-day figures come from the status line of a terminal
+        <code>claude</code> session. Connect it under Settings › Claude Code, then start
+        <code>claude</code> in a terminal.
+        <button class="link" onclick={openSettings}>Open Settings</button>
+      </p>
     {:else if usage.quota.absence === "no-cli-session"}
       <!-- Actionable: statusLine does not run in the Desktop Code tab (adr.rg.003),
            so the account quota only reaches ReviewGlass through a terminal session. -->
       <p class="state">
         <strong>No quota to show: no CLI session is running.</strong>
-        The 5-hour and 7-day figures reach ReviewGlass only through a terminal
-        <code>claude</code> session. Start one anywhere and the gauge appears here for every
-        session, Desktop tabs included.
+        Desktop tabs do not report the 5-hour and 7-day figures; a terminal session does.
+        Run <code>claude</code> in any terminal and send it a message: the gauge appears here
+        after its first answer, for the whole account, and stays until that session has
+        been quiet for ten minutes.
+        {#if printing}A <code>claude -p</code> run does not count: it has no status line.{/if}
+      </p>
+    {:else if usage.quota.absence === "not-reported-yet" && !reporting}
+      <p class="state">
+        <strong>No quota to show: the running CLI session has not reached ReviewGlass.</strong>
+        It does after its next answer. If it was already running when ReviewGlass was
+        connected, restart it: a session keeps the status line it started with.
       </p>
     {:else if usage.quota.absence === "not-reported-yet"}
       <p class="state">
@@ -155,13 +200,7 @@
 
   {#if usage.sessions.length === 0}
     <p class="state">
-      {#if usage.collector_installed}
-        No live sessions. One appears here as soon as you send a message in Claude Code.
-      {:else}
-        <strong>The status-line collector is not installed yet.</strong>
-        Desktop sessions still appear here from their transcripts; CLI sessions and the
-        quota gauge need the collector, which the installer sets up in phase 7.
-      {/if}
+      No live sessions. One appears here as soon as you send a message in Claude Code.
     </p>
   {:else}
     <!-- The first column chooses: all sessions (the header's button) or one, and the
@@ -265,9 +304,17 @@
         </span>
       {/if}
       {#if usage.sessions.some((s) => s.share_pct === null)}
-        A session with no share has nothing measurable to report yet.
+        A session with no share has no cost to compare: only an interactive terminal
+        session reports one.
       {/if}
     </p>
+    {#if usage.sessions.some((s) => s.surface === "print")}
+      <p class="note">
+        <code>claude -p</code> is a single run that answers and ends. It has no status line,
+        so its model, context and cost are not known and it cannot feed the quota gauge; the
+        files it edits are on the Diff tab.
+      </p>
+    {/if}
   {/if}
 
   {#if usage.unreadable > 0}
@@ -416,6 +463,7 @@
     font-weight: 700;
     color: var(--accent);
   }
+  .state .link,
   .note .link {
     padding: 0;
     border: 0;

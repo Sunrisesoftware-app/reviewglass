@@ -257,18 +257,6 @@ impl Handler {
             (None, None) => false,
             _ => true,
         };
-        crate::measure::log(|| {
-            let fmt = |p: Option<Pane>| match p {
-                Some(p) => format!("{}..{}/{}", p.x0, p.x1, p.width()),
-                None => "none".into(),
-            };
-            format!(
-                "scan cur={cx},{cy} pane={} lock={} changed={}",
-                fmt(found),
-                fmt(held),
-                changed as u8
-            )
-        });
         if changed {
             *current = held;
             self.shared.pane_seq.fetch_add(1, Ordering::Relaxed);
@@ -491,8 +479,6 @@ pub struct Engine {
     view: Mutex<View>,
     /// The last start of a capture: when, and why it failed if it did.
     attempt: Arc<Mutex<Attempt>>,
-    /// When the source rectangle last went to the measurement log (at most 10/s).
-    src_logged: Mutex<Instant>,
 }
 
 /// How long the main thread waits for a capture to end. It takes milliseconds; one that
@@ -776,7 +762,6 @@ impl Engine {
             }),
             slot: Arc::new(Mutex::new(Slot::new())),
             attempt: Arc::new(Mutex::new(Attempt::default())),
-            src_logged: Mutex::new(Instant::now()),
             view: Mutex::new(View {
                 width_px: 640,
                 height_px: 240,
@@ -819,16 +804,21 @@ impl Engine {
         self.view.lock().mode
     }
 
-    /// Freeze on the current source rectangle, or resume following the cursor.
+    /// Freeze on the current source rectangle, or resume following the cursor. A still
+    /// that holds its picture stays that picture when Still is asked for again: the
+    /// dock's button on a glass that was switched off brings the captured still back, as
+    /// the RG mark does, and never replaces it with a new one (adr.rg.012).
     pub fn set_mode(&self, mode: Mode) {
         let mut v = self.view.lock();
+        if mode == Mode::Frozen && v.mode == Mode::Frozen && self.is_still() {
+            return;
+        }
         if mode == Mode::Frozen && v.mode != Mode::Frozen {
             let s = *self.shared.source.lock();
             v.frozen_origin = (s.x, s.y);
         }
         v.mode = mode;
         drop(v);
-        crate::measure::log(|| format!("mode {}", mode_name(mode)));
         if mode == Mode::Frozen {
             self.freeze();
         } else {
@@ -870,7 +860,6 @@ impl Engine {
                 > self.shared.attached_seq.load(Ordering::Relaxed)
     }
 
-    #[cfg(test)]
     pub fn is_still(&self) -> bool {
         self.shared.still.load(Ordering::Relaxed)
     }
@@ -890,7 +879,6 @@ impl Engine {
     /// where it opened instead of having to be chased.
     pub fn hold(&self) {
         self.shared.held.store(true, Ordering::Relaxed);
-        crate::measure::log(|| "hold".into());
     }
 
     /// The menu closed. Publishing resumes after `HOLD_GRACE`, and the frame after it
@@ -901,7 +889,6 @@ impl Engine {
         *self.shared.resume_at.lock() = Some(Instant::now() + HOLD_GRACE);
         *self.shared.last_rect.lock() = None;
         self.shared.held.store(false, Ordering::Relaxed);
-        crate::measure::log(|| "release".into());
     }
 
     pub fn is_held(&self) -> bool {
@@ -910,20 +897,16 @@ impl Engine {
 
     pub fn set_hovered(&self, hovered: bool) {
         self.view.lock().hovered = hovered;
-        crate::measure::log(|| format!("hover {}", hovered as u8));
     }
 
     /// The cursor entered or left the dock (reported by the rider thread, which
     /// watches the cursor anyway).
     pub fn set_over_dock(&self, over: bool) {
-        if self.shared.over_dock.swap(over, Ordering::Relaxed) != over {
-            crate::measure::log(|| format!("dock {}", over as u8));
-        }
+        self.shared.over_dock.store(over, Ordering::Relaxed);
     }
 
     pub fn set_pane_lock(&self, lock: bool) {
         self.view.lock().pane_lock = lock;
-        crate::measure::log(|| format!("lock {}", lock as u8));
         if !lock {
             // A lock switched off forgets its pane: the next lock starts from a scan.
             self.shared.tracker_reset.store(true, Ordering::Relaxed);
@@ -955,7 +938,6 @@ impl Engine {
             *p = pane;
             self.shared.pane_seq.fetch_add(1, Ordering::Relaxed);
         }
-        crate::measure::log(|| format!("frame {frame:?}"));
     }
 
     /// The pane a click locked the glass to, if any.
@@ -1101,28 +1083,7 @@ impl Engine {
         } else {
             onto_monitor(rect, geom)
         };
-        let prev = std::mem::replace(&mut *self.shared.source.lock(), rect);
-        if prev != rect && crate::measure::is_on() {
-            let mut at = self.src_logged.lock();
-            if at.elapsed() >= Duration::from_millis(100) {
-                *at = Instant::now();
-                let pane_s = pane
-                    .map(|p| format!("{}..{}", p.x0, p.x1))
-                    .unwrap_or_else(|| "none".into());
-                crate::measure::log(|| {
-                    format!(
-                        "src {},{},{},{} mode={} hovered={} held={} pane={pane_s}",
-                        rect.x,
-                        rect.y,
-                        rect.w,
-                        rect.h,
-                        mode_name(v.mode),
-                        v.hovered as u8,
-                        held as u8
-                    )
-                });
-            }
-        }
+        *self.shared.source.lock() = rect;
 
         let running = {
             let mut on = self.shared.monitor.lock();
@@ -1331,15 +1292,6 @@ fn pane_rect(p: Pane, cy: i32, src_w: u32, src_h: u32) -> SourceRect {
 }
 
 /// The cursor in virtual-desktop physical pixels.
-/// The mode as the measurement log names it.
-fn mode_name(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Follow => "follow",
-        Mode::Lens => "lens",
-        Mode::Frozen => "still",
-    }
-}
-
 pub fn cursor_pos() -> (i32, i32) {
     let mut p = POINT::default();
     // SAFETY: GetCursorPos writes into a valid POINT.
@@ -1541,6 +1493,49 @@ mod tests {
         e.set_mode(Mode::Frozen);
         assert!(e.is_still());
         assert!(!e.shared.freeze_after_publish.load(Ordering::Relaxed));
+    }
+
+    fn looking_at(e: &Engine, x: i32, y: i32) {
+        *e.shared.source.lock() = SourceRect {
+            x,
+            y,
+            w: 264,
+            h: 120,
+        };
+    }
+
+    #[test]
+    fn a_still_switched_off_and_on_is_the_same_still() {
+        let e = Engine::new();
+        pretend_running(&e, 3);
+        looking_at(&e, 640, 480);
+        e.set_enabled(true);
+        e.set_mode(Mode::Frozen);
+        assert!(e.is_still(), "the picture in hand is held at once");
+
+        // Off ends the capture; Still pressed again must not photograph the place anew.
+        e.set_enabled(false);
+        e.set_enabled(true);
+        e.set_mode(Mode::Frozen);
+        assert!(e.is_still(), "the captured picture is kept");
+        assert!(!e.shared.freeze_after_publish.load(Ordering::Relaxed));
+        assert_eq!(e.view.lock().frozen_origin, (640, 480));
+    }
+
+    /// Still from the dock with the glass off in Follow: the place the glass last
+    /// looked at, not the dock the cursor is on at the click.
+    #[test]
+    fn a_still_from_off_is_a_new_picture_of_the_last_place() {
+        let e = Engine::new();
+        pretend_running(&e, 3);
+        looking_at(&e, 640, 480);
+        e.set_enabled(true);
+        e.set_enabled(false);
+        e.set_enabled(true);
+        e.set_mode(Mode::Frozen);
+        assert_eq!(e.view.lock().frozen_origin, (640, 480));
+        assert!(!e.is_still(), "one new frame is let through, then held");
+        assert!(e.shared.freeze_after_publish.load(Ordering::Relaxed));
     }
 
     #[test]

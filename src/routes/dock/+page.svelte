@@ -21,6 +21,8 @@
   import Diff from "$lib/panel/Diff.svelte";
   import Settings from "$lib/panel/Settings.svelte";
   import type { UsageView } from "$lib/panel/types";
+  import Icon from "$lib/Icon.svelte";
+  import { press } from "$lib/press";
   import { follow, followSaw, type FollowSaw, type FollowStatus } from "$lib/panel/selection.svelte";
 
   type GlassState = {
@@ -66,8 +68,15 @@
   const five = $derived(usage?.quota.five_hour ?? null);
   const bottom = $derived(corner === "bottom-left" || corner === "bottom-right");
   const right = $derived(corner === "top-right" || corner === "bottom-right");
-  /** The handle's glyph points into the free corner it sits in. */
-  const grip = $derived(bottom ? (right ? "◤" : "◥") : right ? "◣" : "◢");
+
+  // The strip's height is the closed window's own: 42 px, or less where Rust's physical
+  // pixels make a smaller page (display scaling). Kept from the closed state, so the
+  // strip does not change when the drawer opens under it.
+  let pageHeight = $state(44);
+  let stripHeight = $state(42);
+  $effect(() => {
+    if (pageHeight < 100) stripHeight = Math.min(42, pageHeight - 2);
+  });
 
   /** The drawer's free corner: the OS resizes from there, the snapped corner stays. */
   function startResize(e: PointerEvent) {
@@ -86,7 +95,7 @@
 
   // The glass hangs from these three buttons: the lit one is the glass's mode, and a
   // click on it is the way off.
-  function press(next: ModeName) {
+  function toggleMode(next: ModeName) {
     void invoke("dock_activate", { mode: lit === next ? "off" : next });
   }
 
@@ -108,6 +117,19 @@
   function pick(next: Tab) {
     tab = next;
     void invoke("dock_set_tab", { tab: next });
+  }
+
+  // The tab row is one stop for the keyboard; the arrows, Home and End move in it.
+  let tabRow = $state<HTMLElement | null>(null);
+  function onTabKey(e: KeyboardEvent) {
+    const at = TABS.findIndex((t) => t.id === tab);
+    const to =
+      e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    const next = (to + TABS.length) % TABS.length;
+    pick(TABS[next].id);
+    tabRow?.querySelectorAll<HTMLElement>("[role=tab]")[next]?.focus();
   }
 
   // The drawer's own picture (adr.rg.025): the drawer as it stands — the strip left out —
@@ -157,8 +179,10 @@
     if (w.resets_at === null) return null;
     const ms = w.resets_at * 1000 - now;
     if (ms <= 0) return null;
-    const h = Math.floor(ms / 3_600_000);
-    const m = Math.round((ms % 3_600_000) / 60_000);
+    // Rounded to the minute first: rounded last, 1 h 59.6 min read "1 h 60 min".
+    const total = Math.round(ms / 60_000);
+    const h = Math.floor(total / 60);
+    const m = total % 60;
     return h > 0 ? `${h} h ${m} min` : `${m} min`;
   }
 
@@ -187,13 +211,6 @@
     if (e.button !== 0) return;
     e.preventDefault();
     void win.startDragging();
-  }
-
-  // A button must not also drag the strip.
-  function control(e: Event, run: () => void) {
-    e.stopPropagation();
-    e.preventDefault();
-    run();
   }
 
   onMount(() => {
@@ -292,192 +309,200 @@
   });
 </script>
 
-<div class="dock" class:open class:bottom {oncontextmenu} role="toolbar" tabindex="-1" aria-label="ReviewGlass dock">
+<svelte:window bind:innerHeight={pageHeight} />
+
+<div
+  class="dock"
+  class:open
+  class:bottom
+  style="--strip-h: {stripHeight}px"
+  {oncontextmenu}
+  role="toolbar"
+  tabindex="-1"
+  aria-label="ReviewGlass dock"
+>
   <div class="strip">
-    <button class="grab" title="Drag to another corner" aria-label="Move the dock" onpointerdown={startDrag}
-      >✥</button
+    <!-- Moved by the pointer only: the drag is the system's, so the keyboard skips it. -->
+    <button
+      class="rg-tool grab"
+      tabindex="-1"
+      title="Drag to another corner"
+      aria-label="Move the dock"
+      onpointerdown={startDrag}><Icon name="move" /></button
     >
     <!-- The RG mark is the one-click switch: the glass on as it last was, or off. The
          hotkey does the same from anywhere, and this is where it is said. -->
     <button
-      class="name"
+      class="rg-tool name"
       class:on={visible}
       aria-pressed={visible}
+      aria-label={visible ? "RG: glass off" : "RG: glass on"}
       title={(visible ? "Glass off" : "Glass on") +
         (hotkey ? ` — ${hotkey} from anywhere` : "") +
         (build ? `\nReviewGlass build ${build}` : "")}
-      onpointerdown={(e) => control(e, () => invoke("dock_activate", { mode: visible ? "off" : "last" }))}
-      >RG</button
+      {...press(() => invoke("dock_activate", { mode: visible ? "off" : "last" }))}>RG</button
     >
 
-    <div class="modes" role="group" aria-label="Glass">
+    <div class="rg-modes" role="group" aria-label="Glass">
       <button
-        class="follow"
+        class="rg-tool follow"
         class:on={lit === "follow"}
+        data-label="Follow"
         aria-pressed={lit === "follow"}
         title={lit === "follow"
           ? "The glass is on, following the cursor — click to switch it off"
           : "Switch the glass on: it stays where it is and shows what is around the cursor"}
-        onpointerdown={(e) => control(e, () => press("follow"))}>Follow</button
+        {...press(() => toggleMode("follow"))}>Follow</button
       >
       <button
-        class="lens"
+        class="rg-tool lens"
         class:on={lit === "lens"}
+        data-label="Lens"
         aria-pressed={lit === "lens"}
         title={lit === "lens"
           ? "The lens is on the cursor — click to switch it off"
           : "Switch the lens on: the glass rides on the cursor"}
-        onpointerdown={(e) => control(e, () => press("lens"))}>Lens</button
+        {...press(() => toggleMode("lens"))}>Lens</button
       >
       <button
-        class="still"
+        class="rg-tool still"
         class:on={lit === "still"}
+        data-label="Still"
         aria-pressed={lit === "still"}
         title={lit === "still"
           ? "A still is on screen — click to switch it off"
-          : "Keep what the glass shows as a still"}
-        onpointerdown={(e) => control(e, () => press("still"))}>Still</button
+          : visible
+            ? "Keep what the glass shows as a still"
+            : frozen
+              ? "Bring the still back"
+              : "Switch the glass on with a still of the place it last showed, as it is now"}
+        {...press(() => toggleMode("still"))}>Still</button
       >
     </div>
 
-    <span class="sep"></span>
+    <span class="rg-sep"></span>
 
-    <!-- The account gauge, or the reason there is none. Never a zero, never a dash. -->
-    {#if five}
-      <span
-        class="gauge {severity(five.used_percentage)}"
-        class:stale={five.stale}
-        title={five.stale
-          ? "5-hour window, account-wide — the reset time has passed with no fresher sample; this is the last figure seen"
-          : "5-hour window, account-wide — the same figure in every session (from the panel)"}
-      >
-        <b>{pct(five.used_percentage)}</b>
-        {#if untilReset(five)}<small>resets in {untilReset(five)}</small>{/if}
-      </span>
-    {:else if usage?.quota.absence === "no-cli-session"}
-      <span class="gauge absent" title="The quota reaches ReviewGlass only through a terminal claude session. Start one anywhere and the gauge appears.">no CLI session</span>
-    {:else if usage?.quota.absence === "not-reported-yet"}
-      <span class="gauge absent" title="A CLI session is running but has not reported a quota yet">not reported yet</span>
-    {/if}
-
-    <span class="spacer"></span>
+    <!-- The account gauge, or the reason there is none. Never a zero, never a dash. It
+         takes the strip's free width, so a longer figure moves nothing beside it. -->
+    <span class="gauge {five ? severity(five.used_percentage) : ''}">
+      {#if five}
+        {@const reset = untilReset(five)}
+        <span
+          class="cut"
+          title={five.stale
+            ? "5-hour quota, account-wide — the reset time has passed with no fresher sample; this is the last figure seen"
+            : `5-hour quota, account-wide — the same figure in every session${reset ? `; resets in ${reset}` : ""}`}
+        >
+          {#if severity(five.used_percentage)}<span class="flag"><Icon name="warn" /></span>{/if}
+          <b>{pct(five.used_percentage)}</b>
+          {#if five.stale}<span class="more">last seen</span>{:else if reset}<span class="more">resets in {reset}</span>{/if}
+        </span>
+      {:else if usage?.quota.absence === "no-cli-session"}
+        <span class="cut" title={"No quota to show: it reaches ReviewGlass only through a terminal claude session. Run claude in any terminal and send it a message, and the gauge appears." +
+            (usage.collector_installed ? "" : "\nNone has reported on this machine yet: check Settings › Claude Code.")}
+          >no CLI session</span
+        >
+      {:else if usage?.quota.absence === "not-reported-yet"}
+        <span class="cut" title="A CLI session is running but has not reported its quota yet; it comes with the session's first answer"
+          >quota not reported yet</span
+        >
+      {/if}
+    </span>
 
     <button
-      class="drawer-toggle"
+      class="rg-tool"
       class:on={open}
-      aria-pressed={open}
       aria-expanded={open}
       title={open ? "Close the drawer" : "Open the drawer: sessions, diff and settings"}
       aria-label={open ? "Close the drawer" : "Open the drawer"}
-      onpointerdown={(e) => control(e, () => toggleDrawer())}>{open ? (bottom ? "▾" : "▴") : "▤"}</button
+      {...press(() => toggleDrawer())}><Icon name={open ? (bottom ? "down" : "up") : "drawer"} /></button
     >
     <!-- The way out, in sight (CLAUDE.md: ship the affordance with the mechanism). The
          menus and the tray still quit too; this is the one a user finds without being
          told. It quits for real: the glass, the drawer and the process. -->
-    <button
-      class="quit"
-      title="Quit ReviewGlass"
-      aria-label="Quit ReviewGlass"
-      onpointerdown={(e) => control(e, () => invoke("app_quit"))}>✕</button
+    <button class="rg-tool quit" title="Quit ReviewGlass" aria-label="Quit ReviewGlass" {...press(() => invoke("app_quit"))}
+      ><Icon name="close" /></button
     >
   </div>
 
   {#if open}
-    <div class="drawer" role="region" aria-label="Sessions, diff and settings" bind:this={drawerEl}>
-      <nav aria-label="Drawer tabs">
-        {#each TABS as t (t.id)}
-          <button class:active={tab === t.id} onclick={() => pick(t.id)} aria-pressed={tab === t.id}>
-            {t.label}
-            {#if t.id === "sessions" && usage}<span class="count">{usage.sessions.length}</span>{/if}
-          </button>
-        {/each}
-        {#if shot.note}
-          {#if shot.path}
+    <div class="drawer rg-surface" role="region" aria-label="Sessions, diff and settings" bind:this={drawerEl}>
+      <nav class:bottom class:right aria-label="Drawer">
+        <div class="tabs" role="tablist" aria-label="Drawer tabs" bind:this={tabRow}>
+          {#each TABS as t (t.id)}
             <button
-              class="shot-note"
-              class:bad={shot.bad}
-              title="Show the picture in its folder"
-              onclick={() => shot.path && void invoke("picture_show", { path: shot.path })}>{shot.note}</button
+              role="tab"
+              id="tab-{t.id}"
+              aria-selected={tab === t.id}
+              aria-controls="drawer-tab"
+              tabindex={tab === t.id ? 0 : -1}
+              onclick={() => pick(t.id)}
+              onkeydown={onTabKey}
             >
-          {:else}
-            <span class="shot-note" class:bad={shot.bad} role="status">{shot.note}</span>
+              <span class="word" data-label={t.label}>{t.label}</span>
+              {#if t.id === "sessions"}
+                <!-- Its room is kept before the count is in, so no tab moves. -->
+                <span class="count" class:none={!usage?.sessions.length}>{usage?.sessions.length || ""}</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+        <span class="shot-note" class:bad={shot.bad} role="status">
+          {#if shot.note && shot.path}
+            <button class="rg-link" title="{shot.note} — show it in its folder" onclick={() => shot.path && void invoke("picture_show", { path: shot.path })}
+              >{shot.note}</button
+            >
+          {:else if shot.note}
+            <span title={shot.note}>{shot.note}</span>
           {/if}
-        {/if}
+        </span>
+        <!-- Never dimmed while busy: the button is in the picture it is taking. -->
         <button
-          class="shoot"
-          disabled={shot.busy}
+          class="rg-tool shoot"
+          aria-busy={shot.busy}
           title="Copy a picture of the drawer to the clipboard, and save it in Pictures\ReviewGlass"
           aria-label="Copy a picture of the drawer"
-          onclick={() => void takePicture()}>📷</button
+          onclick={() => void takePicture()}><Icon name="camera" /></button
         >
       </nav>
-      <section>
+      <div class="content" id="drawer-tab" role="tabpanel" aria-labelledby="tab-{tab}">
         {#if tab === "sessions"}
-          <Sessions usage={usage ?? null} {failure} />
+          <Sessions usage={usage ?? null} {failure} openSettings={() => pick("settings")} />
         {:else if tab === "diff"}
-          <Diff />
+          <Diff onsettings={() => pick("settings")} />
         {:else}
           <Settings />
         {/if}
-      </section>
+      </div>
     </div>
     <button
       class="resize"
       class:right
       class:bottom
+      tabindex="-1"
       title="Drag to resize the drawer"
       aria-label="Resize the drawer"
-      onpointerdown={startResize}>{grip}</button
+      onpointerdown={startResize}><Icon name="grip" /></button
     >
   {/if}
 </div>
 
 <style>
-  :global(html, body) {
-    margin: 0;
-    background: transparent;
-    overflow: hidden;
-  }
   .dock {
-    --follow: #ffc800;
-    --lens: #ffffff;
-    --still: #5ab4ff;
-    --strip: #202020;
-    /* The drawer's theme: the panel's variables, scoped here. */
-    --bg: #ffffff;
-    --fg: #1b1b1b;
-    --muted: #6a6a6a;
-    --line: #e0e0e0;
-    --raised: #f6f6f6;
-    --accent: #2f6feb;
-    --warn: #b06000;
-    --bad: #b32020;
     box-sizing: border-box;
     position: relative;
     display: flex;
     flex-direction: column;
     width: 100vw;
     height: 100vh;
-    border-radius: 8px;
-    background: var(--strip);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
-    font: 12px system-ui, sans-serif;
-    color: #eee;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--control);
+    background: var(--chrome);
+    color: var(--fg);
+    font: var(--text) var(--sans);
     user-select: none;
     overflow: hidden;
-  }
-  @media (prefers-color-scheme: dark) {
-    .dock {
-      --bg: #1a1a1c;
-      --fg: #ececec;
-      --muted: #9a9a9a;
-      --line: #333336;
-      --raised: #232326;
-      --accent: #6ba1ff;
-      --warn: #e0a34a;
-      --bad: #ff8080;
-    }
+    container-type: inline-size;
   }
   /* In a bottom corner the strip is the drawer's bottom row: the drawer unfolds up. */
   .dock.bottom {
@@ -487,245 +512,236 @@
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    gap: 0.25em;
-    flex: 0 0 42px;
-    height: 42px;
-    padding: 0 0.5em 0 0.3em;
-  }
-  .strip button {
-    min-width: 1.85em;
-    height: 1.9em;
-    padding: 0 0.5em;
-    border: 0;
-    border-radius: 5px;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .strip button:hover:not(.on) {
-    background: rgba(255, 255, 255, 0.14);
+    gap: 1px;
+    flex: 0 0 var(--strip-h);
+    height: var(--strip-h);
+    padding: 0 6px 0 4px;
+    --control-h: min(28px, var(--strip-h));
   }
   .grab {
     cursor: move;
-    opacity: 0.75;
-    font-size: 1.1em;
-    padding: 0 0.3em;
   }
   .name {
+    margin: 0 4px 0 2px;
+    border-color: var(--control);
     font-weight: 700;
     letter-spacing: 0.04em;
-    opacity: 0.85;
-    margin-right: 0.35em;
-    padding: 0 0.55em;
-    border: 1px solid rgba(255, 255, 255, 0.25) !important;
   }
   .name.on {
-    background: #eee;
-    color: #111;
-    opacity: 1;
-  }
-  .modes {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: 7px;
-    background: rgba(255, 255, 255, 0.08);
-  }
-  .modes button {
-    padding: 0.15em 0.75em;
-  }
-  /* The lit button carries its mode's colour — the same colour as the glass's border,
-     so the dock says at a glance what is on screen. */
-  .modes button.follow.on {
-    background: var(--follow);
-    color: #111;
-    font-weight: 600;
-  }
-  .modes button.lens.on {
-    background: var(--lens);
-    color: #111;
-    font-weight: 600;
-  }
-  .modes button.still.on {
-    background: var(--still);
-    color: #111;
-    font-weight: 600;
-  }
-  .sep {
-    width: 1px;
-    height: 1.3em;
-    margin: 0 0.35em;
-    background: rgba(255, 255, 255, 0.22);
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--bg);
   }
   .gauge {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.4em;
+    flex: 1 1 0;
+    min-width: 0;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .gauge .cut {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .gauge b {
-    font-size: 1.15em;
+    font-size: var(--text-title);
+    font-weight: 600;
+    color: var(--fg);
   }
-  .gauge small {
-    opacity: 0.7;
+  .gauge .flag {
+    display: inline-block;
+    vertical-align: -0.25em;
   }
-  .gauge.warn b {
-    color: #ffb545;
+  .gauge.warn b,
+  .gauge.warn .flag {
+    color: var(--warn);
   }
-  .gauge.bad b {
-    color: #ff6b6b;
+  .gauge.bad b,
+  .gauge.bad .flag {
+    color: var(--bad);
   }
-  .gauge.stale {
-    opacity: 0.55;
+  /* A smaller strip (display scaling) keeps every control; the words beside the gauge
+     go first, since its tooltip says them, then the gauge's own ground. */
+  @container (max-width: 440px) {
+    .gauge .more,
+    .strip .rg-sep {
+      display: none;
+    }
+    .strip {
+      gap: 0;
+      padding: 0 1px;
+    }
+    .strip :global(.rg-tool) {
+      min-width: 24px;
+      padding: 0 5px;
+    }
   }
-  .gauge.absent {
-    opacity: 0.6;
-    font-style: italic;
-  }
-  .spacer {
-    flex: 1;
-  }
-  .drawer-toggle.on {
-    background: rgba(255, 255, 255, 0.2);
-  }
-  .quit {
-    margin-left: 0.15em;
-    opacity: 0.6;
-  }
-  .quit:hover {
-    opacity: 1;
-    background: #b32020 !important;
-    color: #fff;
+  /* At 200 % the way out still has to be inside the window. */
+  @container (max-width: 260px) {
+    .strip .name {
+      margin: 0;
+    }
+    .strip :global(.rg-tool) {
+      padding: 0 2px;
+    }
   }
 
-  /* The drawer: the panel, in the panel's own colours, under (or over) the strip. */
+  /* The drawer: the panel under (or over) the strip. */
   .drawer {
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
     min-height: 0;
-    background: var(--bg);
-    color: var(--fg);
-    font: 13px/1.5 system-ui, sans-serif;
     user-select: text;
   }
   .dock:not(.bottom) .drawer {
-    border-top: 1px solid rgba(255, 255, 255, 0.16);
+    border-top: 1px solid var(--line);
   }
   .dock.bottom .drawer {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+    border-bottom: 1px solid var(--line);
   }
   nav {
     display: flex;
-    gap: 2px;
-    padding: 8px 10px 0;
-    border-bottom: 1px solid var(--line);
+    align-items: center;
+    gap: var(--s2);
     flex: 0 0 auto;
+    height: 40px;
+    padding: 0 var(--s2);
+    border-bottom: 1px solid var(--line);
+    user-select: none;
   }
-  nav button {
+  /* In a bottom corner the resize handle sits in this row's end: room for it. */
+  nav.bottom {
+    padding-right: 28px;
+  }
+  nav.bottom.right {
+    padding-right: var(--s2);
+    padding-left: 28px;
+  }
+  .tabs {
+    display: flex;
+    flex: none;
+    align-self: stretch;
+  }
+  .tabs button {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 12px;
-    border: 1px solid transparent;
-    border-bottom: none;
-    border-radius: 7px 7px 0 0;
+    padding: 0 var(--s3);
+    border: 0;
+    border-radius: var(--radius);
     background: none;
     color: var(--muted);
     font: inherit;
     cursor: pointer;
   }
-  nav button:hover {
+  .tabs button:hover {
     color: var(--fg);
-  }
-  nav button.active {
-    border-color: var(--line);
     background: var(--raised);
+  }
+  .tabs button[aria-selected="true"] {
     color: var(--fg);
+    font-weight: 600;
+  }
+  .tabs button[aria-selected="true"]::before {
+    content: "";
+    position: absolute;
+    inset: auto var(--s3) 0;
+    height: 3px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent);
+  }
+  .word {
+    display: grid;
+  }
+  .word::after {
+    content: attr(data-label);
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 600;
+  }
+  .count {
+    min-width: 1.5em;
+    box-sizing: border-box;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--raised);
+    color: var(--muted);
+    font-weight: 400;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .count.none {
+    visibility: hidden;
   }
   /* The camera sits at the row's far end; its note beside it, in the row, so nothing
-     below moves when it appears. */
-  nav .shoot {
-    margin-left: auto;
-    padding: 4px 10px;
-    font-size: 15px;
-  }
-  /* Not dimmed while busy: the button is in the picture it is taking. */
-  nav .shoot:disabled {
-    cursor: progress;
-  }
-  nav .shot-note {
-    margin-left: auto;
-    align-self: center;
+     moves when it appears. */
+  .shot-note {
+    flex: 1 1 0;
     min-width: 0;
+    text-align: right;
+    color: var(--muted);
+  }
+  .shot-note > * {
+    display: inline-block;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 0 4px;
-    font-size: 12px;
-    color: var(--muted);
+    vertical-align: middle;
   }
-  nav .shot-note + .shoot {
-    margin-left: 0;
-  }
-  nav button.shot-note {
-    display: block;
-    border: 0;
-    text-decoration: underline dotted;
-  }
-  nav .shot-note.bad {
+  .shot-note.bad,
+  .shot-note.bad > * {
     color: var(--bad);
   }
-  .count {
-    padding: 0 6px;
-    border-radius: 9px;
-    background: var(--line);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
+  .shoot[aria-busy="true"] {
+    cursor: progress;
   }
-  section {
+  .content {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-    padding: 12px 14px;
+    padding: var(--s3) var(--s3);
   }
   /* The resize handle in the drawer's free corner (adr.rg.021): the corner away from
-     the one the dock is snapped to. */
+     the one the dock is snapped to. The icon is drawn for the bottom right and turned. */
   .resize {
     position: absolute;
-    right: 1px;
-    bottom: 1px;
-    width: 18px;
-    height: 18px;
+    right: 0;
+    bottom: 0;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
     padding: 0;
     border: 0;
+    border-radius: var(--radius);
     background: transparent;
     color: var(--muted);
-    font-size: 11px;
-    line-height: 18px;
-    text-align: center;
-    opacity: 0.55;
     cursor: nwse-resize;
     z-index: 2;
   }
   .resize:hover {
-    opacity: 1;
-    color: var(--accent);
+    background: var(--hover);
+    color: var(--fg);
   }
   .resize.right {
     right: auto;
-    left: 1px;
+    left: 0;
+    rotate: 90deg;
     cursor: nesw-resize;
   }
   .resize.bottom {
     bottom: auto;
-    top: 1px;
+    top: 0;
+    rotate: -90deg;
     cursor: nesw-resize;
   }
   .resize.right.bottom {
+    rotate: 180deg;
     cursor: nwse-resize;
   }
 </style>
