@@ -123,6 +123,9 @@ struct MonitorGeom {
 
 /// State shared between the capture thread and the command handlers.
 struct Shared {
+    /// The ticket of the capture whose frames count (`Slot`): one that was stopped or
+    /// replaced publishes nothing, however late it ends. Changed with `latest` locked.
+    current: AtomicU64,
     /// A buffer handed back by the reader, reused by the capture thread so a frame
     /// costs no allocation and no copy beyond the one the crop itself needs.
     spare: Mutex<Vec<u8>>,
@@ -179,6 +182,8 @@ struct Shared {
 
 struct Handler {
     shared: Arc<Shared>,
+    /// This capture's own ticket.
+    ticket: u64,
     scratch: Vec<u8>,
     band: Vec<u8>,
     last_pane_scan: Instant,
@@ -272,12 +277,14 @@ impl Handler {
 }
 
 impl GraphicsCaptureApiHandler for Handler {
-    type Flags = Arc<Shared>;
+    type Flags = (Arc<Shared>, u64);
     type Error = CaptureError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        let (shared, ticket) = ctx.flags;
         Ok(Self {
-            shared: ctx.flags,
+            shared,
+            ticket,
             scratch: Vec::new(),
             band: Vec::new(),
             last_pane_scan: Instant::now() - PANE_SCAN_RESTING,
@@ -291,6 +298,9 @@ impl GraphicsCaptureApiHandler for Handler {
         frame: &mut Frame,
         _control: InternalCaptureControl,
     ) -> Result<(), Self::Error> {
+        if self.shared.current.load(Ordering::Relaxed) != self.ticket {
+            return Ok(());
+        }
         crate::stall::frame_arrived(frame.timestamp().ok().and_then(|t| since_made(t.Duration)));
         if self.shared.still.load(Ordering::Relaxed)
             || self.shared.held.load(Ordering::Relaxed)
@@ -363,6 +373,12 @@ impl GraphicsCaptureApiHandler for Handler {
         if !moved && hash == self.shared.last_hash.load(Ordering::Relaxed) {
             return Ok(());
         }
+        // Asked again with the picture locked: this capture may have been stopped or
+        // replaced while it cropped.
+        let mut latest = self.shared.latest.lock();
+        if self.shared.current.load(Ordering::Relaxed) != self.ticket {
+            return Ok(());
+        }
         self.shared.last_hash.store(hash, Ordering::Relaxed);
         *self.shared.last_rect.lock() = Some(src);
 
@@ -374,7 +390,6 @@ impl GraphicsCaptureApiHandler for Handler {
         {
             self.shared.still.store(true, Ordering::Relaxed);
         }
-        let mut latest = self.shared.latest.lock();
         latest.seq = seq;
         latest.width = w;
         latest.height = h;
@@ -472,10 +487,10 @@ pub struct Engine {
     /// False while the glass is hidden. A hidden magnifier has nothing to show, so it
     /// holds no capture session and reads no pixels.
     enabled: Mutex<bool>,
-    control: Mutex<Option<CaptureControl<Handler, CaptureError>>>,
+    slot: Arc<Mutex<Slot<Capture>>>,
     view: Mutex<View>,
     /// The last start of a capture: when, and why it failed if it did.
-    attempt: Mutex<Attempt>,
+    attempt: Arc<Mutex<Attempt>>,
     /// When the source rectangle last went to the measurement log (at most 10/s).
     src_logged: Mutex<Instant>,
 }
@@ -486,11 +501,171 @@ pub struct Engine {
 const STOP_WAIT: Duration = Duration::from_secs(1);
 /// A capture that ended by itself or would not start is started again this often.
 const ATTACH_RETRY: Duration = Duration::from_secs(2);
+/// A start that takes longer than this leaves a line.
+const START_SLOW: Duration = Duration::from_secs(1);
+/// A start that has not answered in this long is said to the user; it is waited for all
+/// the same, since a second one would wait behind the same driver.
+const START_ANSWER: Duration = Duration::from_secs(5);
+
+type Capture = CaptureControl<Handler, CaptureError>;
 
 #[derive(Default)]
 struct Attempt {
     at: Option<Instant>,
+    /// Why the last start that answered failed. It stands until one succeeds, so the
+    /// glass's message does not blink at every retry.
     failed: Option<String>,
+    /// The start going on has been written down as not answering.
+    told: bool,
+}
+
+/// The capture's life, one at a time. Starting one takes 80-100 ms, or as long as a
+/// graphics driver likes, and runs on a thread of its own; the main thread only moves
+/// this machine:
+///
+/// ```text
+///   Idle     -- begin  --> Starting
+///   Starting -- landed --> Running
+///   Starting -- failed --> Idle
+///   Running  -- begin  --> Starting  (another monitor, or it ended by itself: the old
+///                                     one goes to the starting thread, which ends it
+///                                     first)
+///   any      -- stop   --> Idle
+/// ```
+///
+/// - A `begin` while one is starting does nothing: it lands, and the next tick sees
+///   whether it is on the right monitor.
+/// - A `stop` while one is starting waits for nothing. Every `begin` and `stop` takes a
+///   new ticket, so the start that lands later finds its ticket gone and ends itself;
+///   until then its frames are not published (`Shared::current`).
+/// - Switched on again meanwhile, a new start runs beside the abandoned one, under its
+///   own ticket.
+struct Slot<C> {
+    ticket: u64,
+    state: SlotState<C>,
+}
+
+enum SlotState<C> {
+    Idle,
+    Starting(Instant),
+    Running(C),
+}
+
+impl<C> Slot<C> {
+    fn new() -> Self {
+        Self {
+            ticket: 0,
+            state: SlotState::Idle,
+        }
+    }
+
+    /// Start one: its ticket, and the running one it replaces. None while one starts.
+    fn begin(&mut self, now: Instant) -> Option<(u64, Option<C>)> {
+        if self.starting().is_some() {
+            return None;
+        }
+        self.ticket += 1;
+        match std::mem::replace(&mut self.state, SlotState::Starting(now)) {
+            SlotState::Running(old) => Some((self.ticket, Some(old))),
+            _ => Some((self.ticket, None)),
+        }
+    }
+
+    /// The start with `ticket` succeeded. Handed back when nobody waits for it any more:
+    /// the caller ends it.
+    fn landed(&mut self, ticket: u64, c: C) -> Option<C> {
+        if self.ticket != ticket {
+            return Some(c);
+        }
+        self.state = SlotState::Running(c);
+        None
+    }
+
+    /// The start with `ticket` failed; whether anyone still waited for it.
+    fn failed(&mut self, ticket: u64) -> bool {
+        let ours = self.ticket == ticket;
+        if ours {
+            self.state = SlotState::Idle;
+        }
+        ours
+    }
+
+    /// Nothing runs from here on: the running one, for the caller to end.
+    fn stop(&mut self) -> Option<C> {
+        self.ticket += 1;
+        match std::mem::replace(&mut self.state, SlotState::Idle) {
+            SlotState::Running(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    fn starting(&self) -> Option<Instant> {
+        match self.state {
+            SlotState::Starting(since) => Some(since),
+            _ => None,
+        }
+    }
+
+    fn running(&self) -> Option<&C> {
+        match &self.state {
+            SlotState::Running(c) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+/// The starting thread: end the capture this one replaces, start it, hand it over.
+fn start_capture(
+    shared: Arc<Shared>,
+    slot: Arc<Mutex<Slot<Capture>>>,
+    attempt: Arc<Mutex<Attempt>>,
+    (ticket, old): (u64, Option<Capture>),
+    monitor: isize,
+) {
+    if let Some(old) = old {
+        end_capture(old);
+    }
+    let current = slot.lock().ticket;
+    if current != ticket {
+        return; // switched off meanwhile
+    }
+    let t0 = Instant::now();
+    let settings = Settings::new(
+        Monitor::from_raw_hmonitor(monitor as *mut std::ffi::c_void),
+        CursorCaptureSettings::WithoutCursor,
+        DrawBorderSettings::WithoutBorder,
+        SecondaryWindowSettings::Default,
+        MinimumUpdateIntervalSettings::Custom(Duration::from_millis(1000 / MAX_FPS)),
+        DirtyRegionSettings::ReportOnly,
+        ColorFormat::Rgba8,
+        (Arc::clone(&shared), ticket),
+    );
+    let started = Handler::start_free_threaded(settings);
+    if t0.elapsed() >= START_SLOW {
+        crate::stall::note("capture", format!("start ms={}", t0.elapsed().as_millis()));
+    }
+    let unwanted = {
+        let mut slot = slot.lock();
+        match started {
+            Ok(c) => {
+                let unwanted = slot.landed(ticket, c);
+                if unwanted.is_none() {
+                    attempt.lock().failed = None;
+                }
+                unwanted
+            }
+            Err(e) => {
+                if slot.failed(ticket) {
+                    *shared.monitor.lock() = None;
+                    attempt.lock().failed = Some(format!("{e:?}"));
+                }
+                None
+            }
+        }
+    };
+    if let Some(c) = unwanted {
+        end_capture(c);
+    }
 }
 
 /// What a tick does about the capture.
@@ -527,7 +702,7 @@ fn attach_due(
 
 /// End a capture, waiting for its thread no longer than `STOP_WAIT`. It publishes
 /// nothing from here on, whether or not its thread has ended.
-fn end_capture(c: CaptureControl<Handler, CaptureError>) {
+fn end_capture(c: Capture) {
     c.halt_handle().store(true, Ordering::Relaxed);
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -572,6 +747,7 @@ impl Engine {
             // for frames, and must not start a capture for a hidden glass.
             enabled: Mutex::new(false),
             shared: Arc::new(Shared {
+                current: AtomicU64::new(0),
                 spare: Mutex::new(Vec::new()),
                 last_rect: Mutex::new(None),
                 still: AtomicBool::new(false),
@@ -598,8 +774,8 @@ impl Engine {
                 seq: AtomicU64::new(0),
                 last_hash: AtomicU64::new(0),
             }),
-            control: Mutex::new(None),
-            attempt: Mutex::new(Attempt::default()),
+            slot: Arc::new(Mutex::new(Slot::new())),
+            attempt: Arc::new(Mutex::new(Attempt::default())),
             src_logged: Mutex::new(Instant::now()),
             view: Mutex::new(View {
                 width_px: 640,
@@ -845,7 +1021,8 @@ impl Engine {
 
     /// Recompute the source rectangle and (re)attach the capture to the monitor
     /// under it. Called from the glass's poll loop, so it runs a few times a second.
-    /// A no-op while disabled.
+    /// A no-op while disabled. The capture itself starts on a thread of its own (`Slot`);
+    /// a failure is the answer of a later tick.
     pub fn tick(&self) -> Result<(), CaptureError> {
         if !self.is_enabled() {
             return Ok(());
@@ -955,11 +1132,14 @@ impl Engine {
             }
             on.map(|m| m.handle)
         };
-        let ended = self
-            .control
-            .lock()
-            .as_ref()
-            .is_some_and(|c| c.is_finished());
+        let (starting, ended) = {
+            let slot = self.slot.lock();
+            let ended = slot.running().is_some_and(|c| c.is_finished());
+            (slot.starting(), ended)
+        };
+        if let Some(since) = starting {
+            return self.while_starting(since.elapsed());
+        }
         let (since, failed) = {
             let a = self.attempt.lock();
             (a.at.map(|t| t.elapsed()), a.failed.clone())
@@ -970,7 +1150,8 @@ impl Engine {
                 if ended {
                     crate::stall::note("capture", "ended by itself; starting it again");
                 }
-                self.attach(geom)
+                self.attach(geom);
+                self.while_starting(Duration::ZERO)
             }
             Due::Wait => Err(CaptureError::Start(
                 failed.unwrap_or_else(|| "it ended; trying again".into()),
@@ -978,43 +1159,63 @@ impl Engine {
         }
     }
 
-    fn attach(&self, geom: MonitorGeom) -> Result<(), CaptureError> {
-        let mut control = self.control.lock();
-        if let Some(old) = control.take() {
-            end_capture(old);
-        }
-        *self.attempt.lock() = Attempt {
-            at: Some(Instant::now()),
-            failed: None,
-        };
-        *self.shared.monitor.lock() = Some(geom);
-        self.shared.last_hash.store(0, Ordering::Relaxed);
-        *self.shared.last_rect.lock() = None;
-        self.shared
-            .attached_seq
-            .store(self.shared.seq.load(Ordering::Relaxed), Ordering::Relaxed);
-
-        let monitor = Monitor::from_raw_hmonitor(geom.handle as *mut std::ffi::c_void);
-        let settings = Settings::new(
-            monitor,
-            CursorCaptureSettings::WithoutCursor,
-            DrawBorderSettings::WithoutBorder,
-            SecondaryWindowSettings::Default,
-            MinimumUpdateIntervalSettings::Custom(Duration::from_millis(1000 / MAX_FPS)),
-            DirtyRegionSettings::ReportOnly,
-            ColorFormat::Rgba8,
-            Arc::clone(&self.shared),
-        );
-        match Handler::start_free_threaded(settings) {
-            Ok(started) => {
-                *control = Some(started);
-                Ok(())
+    /// What the glass is told while a capture starts: why the start before it failed, or
+    /// that this one does not answer. Neither, and it goes on waiting for its picture.
+    fn while_starting(&self, waited: Duration) -> Result<(), CaptureError> {
+        let mut a = self.attempt.lock();
+        if waited >= START_ANSWER {
+            if !std::mem::replace(&mut a.told, true) {
+                crate::stall::note("capture", format!("start ms=>{}", START_ANSWER.as_millis()));
             }
-            Err(e) => {
-                let why = format!("{e:?}");
+            return Err(CaptureError::Start(
+                "the graphics driver does not answer; still waiting".into(),
+            ));
+        }
+        match &a.failed {
+            Some(why) => Err(CaptureError::Start(why.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Start a capture of `geom`, in place of the one running if any. Nothing here waits:
+    /// see `Slot` for what may happen before it runs.
+    fn attach(&self, geom: MonitorGeom) {
+        let begun = {
+            let mut slot = self.slot.lock();
+            let Some(begun) = slot.begin(Instant::now()) else {
+                return;
+            };
+            // With the picture locked: a frame of the capture before is published wholly
+            // before this, or not at all.
+            let _latest = self.shared.latest.lock();
+            self.shared.current.store(begun.0, Ordering::Relaxed);
+            *self.shared.monitor.lock() = Some(geom);
+            self.shared.last_hash.store(0, Ordering::Relaxed);
+            *self.shared.last_rect.lock() = None;
+            self.shared
+                .attached_seq
+                .store(self.shared.seq.load(Ordering::Relaxed), Ordering::Relaxed);
+            begun
+        };
+        {
+            let mut a = self.attempt.lock();
+            a.at = Some(Instant::now());
+            a.told = false;
+        }
+        let ticket = begun.0;
+        let (shared, slot, attempt) = (
+            Arc::clone(&self.shared),
+            Arc::clone(&self.slot),
+            Arc::clone(&self.attempt),
+        );
+        let spawned = std::thread::Builder::new()
+            .name("reviewglass-capture-start".into())
+            .spawn(move || start_capture(shared, slot, attempt, begun, geom.handle));
+        if let Err(e) = spawned {
+            let waited_for = self.slot.lock().failed(ticket);
+            if waited_for {
                 *self.shared.monitor.lock() = None;
-                self.attempt.lock().failed = Some(why.clone());
-                Err(CaptureError::Start(why))
+                self.attempt.lock().failed = Some(e.to_string());
             }
         }
     }
@@ -1057,7 +1258,13 @@ impl Engine {
     }
 
     pub fn stop(&self) {
-        let running = self.control.lock().take();
+        let running = {
+            let mut slot = self.slot.lock();
+            let running = slot.stop();
+            let _latest = self.shared.latest.lock();
+            self.shared.current.store(slot.ticket, Ordering::Relaxed);
+            running
+        };
         if let Some(c) = running {
             end_capture(c);
         }
@@ -1193,6 +1400,70 @@ mod tests {
         assert_eq!(attach_due(Some(1), 1, true, ago(100)), Due::Wait);
         assert_eq!(attach_due(None, 1, true, ago(100)), Due::Wait);
         assert_eq!(attach_due(None, 1, true, ago(2_000)), Due::Now);
+    }
+
+    #[test]
+    fn one_capture_starts_at_a_time() {
+        let (mut s, t) = (Slot::new(), Instant::now());
+        let (first, old) = s.begin(t).expect("idle: it starts");
+        assert_eq!(old, None);
+        // Every tick asks until it lands.
+        assert!(s.begin(t).is_none());
+        assert_eq!(s.starting(), Some(t));
+        assert_eq!(s.landed(first, "a"), None);
+        assert_eq!((s.running(), s.starting()), (Some(&"a"), None));
+        // Another monitor: the running one goes to the start, which ends it.
+        let (second, old) = s.begin(t).unwrap();
+        assert_eq!(old, Some("a"));
+        assert_ne!(first, second);
+        assert_eq!(s.running(), None);
+    }
+
+    #[test]
+    fn a_stop_during_a_start_leaves_nothing_running() {
+        let (mut s, t) = (Slot::new(), Instant::now());
+        let (ticket, _) = s.begin(t).unwrap();
+        assert_eq!(s.stop(), None, "nothing to wait for");
+        assert_ne!(s.ticket, ticket, "its frames do not count");
+        assert_eq!(s.landed(ticket, "late"), Some("late"), "to be ended");
+        assert!(s.running().is_none() && s.starting().is_none());
+    }
+
+    #[test]
+    fn off_and_on_during_a_start_keeps_the_newer_one() {
+        let (mut s, t) = (Slot::new(), Instant::now());
+        let (one, _) = s.begin(t).unwrap();
+        s.stop();
+        let (two, _) = s.begin(t).expect("switched on again, it starts at once");
+        // The abandoned one lands or fails first, and changes nothing.
+        assert_eq!(s.landed(one, "one"), Some("one"));
+        assert!(!s.failed(one));
+        assert_eq!(s.starting(), Some(t));
+        assert_eq!(s.landed(two, "two"), None);
+        // Or last.
+        assert_eq!(s.landed(one, "one"), Some("one"));
+        assert_eq!(s.running(), Some(&"two"));
+        assert_eq!(s.stop(), Some("two"));
+    }
+
+    #[test]
+    fn a_failed_start_may_be_tried_again() {
+        let (mut s, t) = (Slot::<()>::new(), Instant::now());
+        let (ticket, _) = s.begin(t).unwrap();
+        assert!(s.failed(ticket));
+        assert!(s.starting().is_none());
+        assert!(s.begin(t).is_some());
+    }
+
+    #[test]
+    fn a_retry_keeps_saying_why_the_last_start_failed() {
+        let e = Engine::new();
+        assert!(e.while_starting(Duration::ZERO).is_ok());
+        e.attempt.lock().failed = Some("no".into());
+        assert!(e.while_starting(Duration::ZERO).is_err());
+        // Switched off and on: a clean start.
+        e.stop();
+        assert!(e.while_starting(Duration::ZERO).is_ok());
     }
 
     #[test]
