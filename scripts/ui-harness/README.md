@@ -21,14 +21,15 @@ before and after), `--no-audit` only takes pictures. A picture is named
 4.5:1 and icons or control edges under 3:1; hit targets under 24 by 24 px; controls with
 no name; text cut with no tooltip; controls outside the window; animations that never end;
 script errors. A scenario can also list `presses` (a control must answer Enter and a click,
-once each) and `steady` (an event that must move no button).
+once each), `steady` (an event that must move no button and no field) and `equals` (an expression and
+its value: the yellow rows of the diff are exactly the fixture's `fresh` lines).
 
 **What it cannot show:** the real windows. Placement, transparency, click-through, the
 capture and WebView2's own behaviour need the release build.
 
 **Fixtures:** the strip (each mode, off, a high quota, a stale one, none for either
-reason); the drawer (sessions, first run, the diff in every view and empty state, an
-explanation, the first-request disclosure, the picture's note, settings); the glass
+reason); the drawer (sessions with long titles and in each empty state, first run, the diff in every view and empty state, an
+explanation, the first-request disclosure, the picture's note, settings in full and at its sections); the glass
 (following, locked, covered, still, lens, narrow, wide, a 200 % bar, waiting, an error);
 the diff window (attached, free, narrow, no matching session); the halo and the finder on
 a half white, half dark ground. A new state is one `scenario(...)` line. When a type in

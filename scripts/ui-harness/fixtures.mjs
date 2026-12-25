@@ -36,6 +36,8 @@ const quotaWindow = (used, hours, over = {}) => ({
   stale: false,
   ...over,
 });
+/** A single `claude -p` run: no status line, so no model, context or cost. */
+const S5 = session("e", { session_name: "Nightly changelog", surface: "print", observed_at_ms: now - 70_000 });
 const usage = {
   quota: { five_hour: quotaWindow(63, 2.24), seven_day: quotaWindow(38, 90, { hours_to_limit: null }), absence: null, source_session: S1.session_id },
   sessions: [S1, S2, S3, S4],
@@ -218,6 +220,9 @@ const connected = {
   hook: true, connected: true, backup_exists: true, collectors: integration.collectors.map((c) => ({ ...c, installed: true, current: true })),
 };
 
+const stale = { ...connected, collectors: connected.collectors.map((c) => ({ ...c, current: false })) };
+const autostart = { kind: "on", path: "C:\\Users\\me\\AppData\\Local\\ReviewGlass\\reviewglass.exe", path_exists: true, off_in_windows: false };
+
 const replies = {
   glass_state: glassState, dock_state: dockState, frame_state: frameState, follow_session_state: followState,
   panel_usage: usage, panel_diffs: diffs, panel_file_view: fileView, explain_settings: explainOff,
@@ -228,6 +233,7 @@ const replies = {
   probe_state: { on: false, since: null, clicks: 0, path: null },
   app_about: { version: "0.1.0", commit: "c702b39", releases_url: "https://example.invalid/releases" },
   integration_state: connected,
+  autostart_state: autostart,
 };
 
 const TEXT = [
@@ -259,6 +265,13 @@ const click = (selector, text) =>
 /** Keyboard focus, ring included. */
 const focus = (selector) => `document.querySelector(${JSON.stringify(selector)}).focus({ focusVisible: true })`;
 
+/** The rows drawn as the latest edit's are the fixture's `fresh` lines, no more, no fewer. */
+const yellow = (rows, number) => [
+  `[...document.querySelectorAll(${JSON.stringify(rows)})].map((e) => Number(${number}))`,
+  views[0].fresh,
+];
+const yellowHunks = yellow("tr.rg-fresh", `e.querySelector(".line-num2").textContent`);
+
 export const scenarios = [
   // The dock's strip
   scenario("strip-follow", "dock", STRIP, {}, {
@@ -274,13 +287,25 @@ export const scenarios = [
   scenario("strip-stale", "dock", STRIP, { panel_usage: { ...usage, quota: { ...usage.quota, five_hour: quotaWindow(88, -1, { stale: true }) } } }),
 
   // The drawer
-  scenario("drawer-sessions", "dock", DRAWER, { dock_state: drawer("sessions") }),
+  scenario("drawer-sessions", "dock", DRAWER, { dock_state: drawer("sessions") }, {
+    steady: [["follow:session", chosen.saw], ["follow:session", { title: LONG, session_id: S2.session_id, name: LONG, live: true }], ["follow:session", { title: LONG, session_id: null, name: null, live: false }]],
+  }),
+  // The row under a late estimate, a late model or another choice stays where it was.
+  scenario("drawer-sessions-long", "dock", DRAWER, {
+    dock_state: drawer("sessions"),
+    follow_session_state: { ...chosen, saw: { title: LONG, session_id: S2.session_id, name: LONG, live: true } },
+    panel_usage: { ...usage, unreadable: 1, quota: { ...usage.quota, five_hour: quotaWindow(93, 1.9999), seven_day: quotaWindow(78, 89.999, { hours_to_limit: null }) }, sessions: [S2, { ...S1, session_name: LONG, share_pct: 100, context_used_pct: 100, cost_usd: 128.42 }, S5, S4] },
+  }),
+  scenario("drawer-sessions-stale", "dock", DRAWER, { dock_state: drawer("sessions"), panel_usage: { ...usage, quota: { ...usage.quota, five_hour: quotaWindow(88, -1, { stale: true }) } } }),
+  scenario("drawer-sessions-no-cli", "dock", DRAWER, { dock_state: drawer("sessions"), panel_usage: { ...noQuota("no-cli-session"), sessions: [S5, S2] } }),
+  scenario("drawer-sessions-not-connected", "dock", DRAWER, { dock_state: drawer("sessions"), panel_usage: { ...noQuota("no-cli-session"), sessions: [S2, S3] }, integration_state: integration }),
+  scenario("drawer-sessions-core-silent", "dock", DRAWER, { dock_state: drawer("sessions") }, { errors: { panel_usage: "state not managed" } }),
   scenario("drawer-sessions-first-run", "dock", DRAWER, { dock_state: drawer("sessions"), panel_usage: firstRunUsage }),
-  scenario("drawer-diff", "dock", DRAWER, { dock_state: drawer("diff") }),
-  scenario("drawer-diff-wide", "dock", WIDE, { dock_state: drawer("diff") }),
+  scenario("drawer-diff", "dock", DRAWER, { dock_state: drawer("diff") }, { equals: [yellowHunks] }),
+  scenario("drawer-diff-wide", "dock", WIDE, { dock_state: drawer("diff") }, { equals: [yellowHunks] }),
   scenario("drawer-diff-bottom-right", "dock", DRAWER, { dock_state: drawer("diff", { corner: "bottom-right" }) }),
-  scenario("drawer-diff-file", "dock", WIDE, { dock_state: drawer("diff") }, { act: click(".toggle button", "File") }),
-  scenario("drawer-diff-new", "dock", WIDE, { dock_state: drawer("diff") }, { act: click(".toggle button", "New") }),
+  scenario("drawer-diff-file", "dock", WIDE, { dock_state: drawer("diff") }, { act: click(".toggle button", "File"), equals: [yellow(".file .ln.fresh", "e.dataset.line")] }),
+  scenario("drawer-diff-new", "dock", WIDE, { dock_state: drawer("diff") }, { act: click(".toggle button", "New"), equals: [yellow(".ln.fresh", "e.dataset.line")] }),
   scenario("drawer-diff-chosen", "dock", DRAWER, { dock_state: drawer("diff"), follow_session_state: chosen }),
   scenario("drawer-diff-denied", "dock", DRAWER, { dock_state: drawer("diff") }, { act: click(".file", ".env") }),
   scenario("drawer-diff-first-run", "dock", DRAWER, { dock_state: drawer("diff"), panel_diffs: { views: [], sessions: [], hook_installed: false, unreadable: 0 } }),
@@ -300,7 +325,21 @@ export const scenarios = [
   scenario("drawer-explain-confirm", "dock", WIDE, { dock_state: drawer("diff"), explain_settings: explainOn, explain_run: explainConfirm }, { act: click(".rg-explain") }),
   scenario("drawer-picture-note", "dock", DRAWER, { dock_state: drawer("diff") }, { act: click(".shoot") }),
   scenario("drawer-settings", "dock", DRAWER, { dock_state: drawer("settings") }),
-  scenario("drawer-settings-tall", "dock", [640, 3200], { dock_state: drawer("settings"), integration_state: integration }),
+  scenario("drawer-settings-bottom", "dock", DRAWER, { dock_state: drawer("settings") }, { act: click("nav button", "About") }),
+  scenario("drawer-settings-measurements", "dock", DRAWER, { dock_state: drawer("settings") }, { act: click("nav button", "Measurements") }),
+  scenario("drawer-settings-connected-tall", "dock", [640, 2600], { dock_state: drawer("settings"), integration_state: stale }),
+  // Every part at once: not connected, another copy at start, both Explain backends, recording.
+  scenario("drawer-settings-tall", "dock", [640, 4000], {
+    dock_state: drawer("settings"), integration_state: integration, explain_settings: explainOn,
+    autostart_state: { ...autostart, kind: "other-copy", off_in_windows: true },
+    probe_state: { on: true, since: Math.round(now / 1000) - 75, clicks: 12, path: "C:\\Users\\me\\.reviewglass\\measurements\\2026-12-24.jsonl" },
+  }),
+  scenario("drawer-settings-remote-tall", "dock", [640, 4000], {
+    dock_state: drawer("settings"),
+    integration_state: { ...connected, disable_all_hooks: true, managed_hooks_only: true },
+    explain_settings: { ...explainOff, config: { ...explainOff.config, backend: "remote", remote_confirmed: true }, problem: "No key is stored yet." },
+    alerts_get: { enabled: false, thresholds: [] },
+  }),
 
   // The glass
   scenario("glass-follow", "glass", GLASS, {}, {
