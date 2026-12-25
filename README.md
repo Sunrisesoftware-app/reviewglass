@@ -51,8 +51,8 @@ that keeps moving. ReviewGlass adds four things the Claude desktop app does not 
      work elsewhere.
 2. **The dock and its drawer**: a small always-on-top strip with the quota gauge and the
    glass's switches. Its drawer is the panel.
-   - **Sessions**: every running session in one table, whether it runs in a Desktop tab
-     or a terminal.
+   - **Sessions**: every running session in one table, whether it runs in a Desktop tab,
+     in a terminal or as a single `claude -p` run.
    - **Quota**: the account-wide 5-hour and 7-day quota, with the burn rate and a
      Windows notification before a threshold you set.
    - **Diff**: the agent's edits as a live `git diff` per changed file, grouped by
@@ -65,8 +65,14 @@ that keeps moving. ReviewGlass adds four things the Claude desktop app does not 
    hunk. The backend is yours to choose: a local model on `127.0.0.1` or a remote API
    with your own key.
 
+<img src="docs/media/drawer-diff.png" width="720" alt="The drawer's Diff tab: the changed files by session on the left, and one file's diff on the right with the latest edit in yellow, lines added earlier in green and removed lines in red">
+
+<sub>The drawer's Diff tab: yellow is the latest edit, green was added earlier, red was
+removed. This is the app's own page, rendered in a browser with invented data.</sub>
+
 A tray icon keeps the app findable when every window is hidden, and a second launch
-brings the running copy's dock forward instead of starting another.
+brings the running copy's dock forward instead of starting another. The windows follow
+the Windows light or dark theme.
 
 ## Requirements
 
@@ -157,15 +163,15 @@ Keep these in mind when you set it up:
   that were already running must be restarted before they report. The hook does not
   need a restart.
 - **The quota gauge needs a terminal session.** Claude Code runs a status line only in
-  the terminal CLI, not in the desktop app's Code tab. With the desktop app alone you
-  still see every session and the live diff, and the panel says why the gauge is empty.
+  the terminal CLI, not in the desktop app's Code tab or a `claude -p` run. Without one
+  you still see every session and the live diff, and the panel says why the gauge is
+  empty: ReviewGlass is not connected, no terminal session is running, or the one that
+  is has not reported yet.
 - The collectors always exit 0 and never write into a session. If ReviewGlass is not
   running, they cost a few milliseconds and leave a few small files; edit events are
   pruned after an hour.
 
-For a development build with hot reload, run `pnpm tauri dev`. `pnpm tauri build` also
-produces an NSIS `-setup.exe` and an MSI (the MSI needs the VBSCRIPT optional Windows
-feature). These packages are unsigned and do not yet set up the collectors.
+For a development build with hot reload, run `pnpm tauri dev`.
 
 ## Keys
 
@@ -179,7 +185,8 @@ feature). These packages are unsigned and do not yet set up the collectors.
 | `Esc` (in the glass) | Hide the glass |
 
 Every key has a mouse equivalent as well: a button on the glass's bar or the dock, an item
-in the right-click menu, or, for the arrows, a click on another pane.
+in the right-click menu, or, for the arrows, a click on another pane. The buttons on the
+bars also work from the keyboard: `Tab` to one, then `Enter` or `Space`.
 
 ## What runs on your machine
 
@@ -187,7 +194,7 @@ So you can tell ReviewGlass's processes from everything else in Task Manager:
 
 | Process | What it is | How to recognise it |
 |---|---|---|
-| `reviewglass.exe` | The app, always exactly one (a second launch only brings the dock forward) | Its windows: ReviewGlass Glass, Dock, Halo, Finder, Diff, and ReviewGlass (the drawer) |
+| `reviewglass.exe` | The app, always exactly one (a second launch only brings the dock forward) | Its windows: ReviewGlass Glass, Dock (the drawer is part of it), Halo, Finder and Diff |
 | `msedgewebview2.exe`, usually 5–9 | The app's windows' web views | Other apps use WebView2 too; ReviewGlass's have `app.sunrisesoftware.reviewglass` in their command line, and the first of them has `reviewglass.exe` as its parent |
 | `reviewglass-statusline.exe`, `reviewglass-hook.exe` | The collectors Claude Code runs | Live for milliseconds per run, from `~/.reviewglass/bin` |
 
@@ -196,9 +203,9 @@ The app's identifier is `app.sunrisesoftware.reviewglass`: its web views' data i
 
 If ReviewGlass stops responding and the tray icon no longer answers either, the Start
 Menu entry **Stop ReviewGlass** ends it: `taskkill /IM reviewglass.exe /F /T`, the app
-and its web views, which are its children. Until an installer creates that entry (P7),
-it is made by hand like the app's own shortcut. The same from a PowerShell prompt,
-matching the web views by their identifier as well:
+and its web views, which are its children. The installer creates that entry; a build
+from source has none. The same from a PowerShell prompt, matching the web views by their
+identifier as well:
 
 ```powershell
 Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'reviewglass*' -or ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -match 'app\.sunrisesoftware\.reviewglass') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
