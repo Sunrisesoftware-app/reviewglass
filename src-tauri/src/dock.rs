@@ -8,21 +8,29 @@
 //! strip in a top corner and above it in a bottom one, snapped to the same corner.
 //! One window that grows, so nothing has to follow anything. The size is the owner's
 //! to set, by dragging the drawer's free corner (adr.rg.021).
+//!
+//! Every size here is in logical pixels, the remembered drawer's too, and becomes
+//! physical by the scaling of the screen the dock is on (`Ground`): the strip and its
+//! buttons are as large to the eye at 200 % as at 100 %, and a drawer keeps its size to
+//! the eye when the scaling changes. A config from before held physical pixels: the same
+//! number at 100 %, a larger drawer than it was elsewhere, no larger than fits.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewWindow};
 
 use crate::capture::{Engine, Mode};
 use crate::config::Store;
+use crate::display::{self, logical, px, Area, Screen};
 use crate::glass::{self, GLASS_LABEL};
 
 pub const DOCK_LABEL: &str = "dock";
 /// Menu id: the glass on or off, as the RG mark and the hotkey do.
 pub const M_TOGGLE: &str = "dock-toggle";
-/// Gap between the dock and the screen's edges, physical pixels.
+/// Gap between the dock and the screen's edges.
 const DOCK_MARGIN: i32 = 8;
 /// The strip: the dock closed.
 pub const STRIP_WIDTH: u32 = 470;
@@ -50,7 +58,7 @@ pub enum Corner {
 #[serde(default)]
 pub struct DockConfig {
     pub corner: Corner,
-    /// The drawer's size, physical pixels: the open window's width, and its height
+    /// The drawer's size, logical pixels: the open window's width, and its height
     /// below (or above) the strip. Set by dragging the drawer's free corner
     /// (adr.rg.021) and remembered here; never smaller than the minimums.
     pub drawer_width: u32,
@@ -108,34 +116,117 @@ fn view_of(app: &AppHandle) -> DockView {
     }
 }
 
-/// The window's outer size for a drawer state: the strip, or the remembered drawer
-/// size, never under the minimums.
-fn size_for(open: bool, cfg: &DockConfig) -> PhysicalSize<u32> {
-    if open {
+/// The screen the dock stands on: its work area and its scaling. All of the dock's
+/// geometry is worked out on one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ground {
+    work: Area,
+    scale: f64,
+}
+
+impl Ground {
+    /// The strip, closed.
+    fn strip(self) -> PhysicalSize<u32> {
+        PhysicalSize::new(px(STRIP_WIDTH, self.scale), px(STRIP_HEIGHT, self.scale))
+    }
+
+    /// The smallest open window: what a drawer needs, or what there is on a screen too
+    /// small for that.
+    fn least(self) -> PhysicalSize<u32> {
+        let most = self.most();
         PhysicalSize::new(
-            cfg.drawer_width.max(DRAWER_MIN_WIDTH),
-            STRIP_HEIGHT + cfg.drawer_height.max(DRAWER_MIN_HEIGHT),
+            px(DRAWER_MIN_WIDTH, self.scale).min(most.width),
+            px(STRIP_HEIGHT + DRAWER_MIN_HEIGHT, self.scale).min(most.height),
         )
-    } else {
-        PhysicalSize::new(STRIP_WIDTH, STRIP_HEIGHT)
+    }
+
+    /// The largest open window: the work area less the margins.
+    fn most(self) -> PhysicalSize<u32> {
+        let margins = 2 * self.margin();
+        PhysicalSize::new(
+            (self.work.w() - margins).max(DRAWER_MIN_WIDTH as i32) as u32,
+            (self.work.h() - margins).max((STRIP_HEIGHT + DRAWER_MIN_HEIGHT) as i32) as u32,
+        )
+    }
+
+    /// The open window: the remembered size, between the two.
+    fn open(self, cfg: &DockConfig) -> PhysicalSize<u32> {
+        let (least, most) = (self.least(), self.most());
+        let height = STRIP_HEIGHT.saturating_add(cfg.drawer_height);
+        PhysicalSize::new(
+            px(cfg.drawer_width, self.scale).clamp(least.width, most.width),
+            px(height, self.scale).clamp(least.height, most.height),
+        )
+    }
+
+    fn size(self, open: bool, cfg: &DockConfig) -> PhysicalSize<u32> {
+        if open {
+            self.open(cfg)
+        } else {
+            self.strip()
+        }
+    }
+
+    /// What to remember of an open window of `size`: the drawer's width and height.
+    /// Nothing when it is the size the remembered one gives here (cut to a small
+    /// screen, or scaled by Windows with a pixel of rounding): nobody chose that.
+    fn remembered(self, size: PhysicalSize<u32>, cfg: &DockConfig) -> Option<(u32, u32)> {
+        let given = self.open(cfg);
+        let rounding = if self.scale == 1.0 { 0 } else { 1 };
+        if size.width.abs_diff(given.width) <= rounding
+            && size.height.abs_diff(given.height) <= rounding
+        {
+            return None;
+        }
+        Some((
+            logical(size.width, self.scale).max(DRAWER_MIN_WIDTH),
+            logical(size.height, self.scale)
+                .saturating_sub(STRIP_HEIGHT)
+                .max(DRAWER_MIN_HEIGHT),
+        ))
+    }
+
+    fn margin(self) -> i32 {
+        px(DOCK_MARGIN as u32, self.scale) as i32
+    }
+
+    /// Where a window of `size` sits in a corner.
+    fn place(self, corner: Corner, size: PhysicalSize<u32>) -> (i32, i32) {
+        let margin = self.margin();
+        let left = self.work.l + margin;
+        let top = self.work.t + margin;
+        let right = self.work.r - size.width as i32 - margin;
+        let bottom = self.work.b - size.height as i32 - margin;
+        match corner {
+            Corner::TopLeft => (left, top),
+            Corner::TopRight => (right, top),
+            Corner::BottomLeft => (left, bottom),
+            Corner::BottomRight => (right, bottom),
+        }
     }
 }
 
-/// The largest the open window may be: the work area of the monitor it is on, less
-/// the margins.
-fn max_size(app: &AppHandle) -> Option<PhysicalSize<u32>> {
-    let w = app.get_webview_window(DOCK_LABEL)?;
+/// The screen the dock is on now (the primary one if none).
+fn ground(w: &WebviewWindow) -> Option<Ground> {
     let m = w
         .current_monitor()
         .ok()
         .flatten()
         .or_else(|| w.primary_monitor().ok().flatten())?;
     let area = m.work_area();
-    Some(PhysicalSize::new(
-        (area.size.width as i32 - 2 * DOCK_MARGIN).max(DRAWER_MIN_WIDTH as i32) as u32,
-        (area.size.height as i32 - 2 * DOCK_MARGIN).max((STRIP_HEIGHT + DRAWER_MIN_HEIGHT) as i32)
-            as u32,
-    ))
+    Some(Ground {
+        work: Area::new(
+            (area.position.x, area.position.y),
+            (area.size.width, area.size.height),
+        ),
+        scale: m.scale_factor(),
+    })
+}
+
+/// How far the open drawer can be dragged on this screen.
+fn limit(w: &WebviewWindow, g: Ground) {
+    let _ = w.set_min_size(Some(g.least()));
+    let _ = w.set_max_size(Some(g.most()));
 }
 
 /// Open or close the drawer: resize the one window and put it back in its corner, so
@@ -149,12 +240,11 @@ pub fn set_drawer(app: &AppHandle, open: bool) {
     };
     let cfg = app.state::<Store>().get().dock;
     app.state::<DockState>().open.store(open, Ordering::Relaxed);
-    let mut size = size_for(open, &cfg);
-    if open {
-        if let Some(max) = max_size(app) {
-            size = PhysicalSize::new(size.width.min(max.width), size.height.min(max.height));
-        }
-    } else {
+    let Some(g) = ground(&w) else {
+        return;
+    };
+    let size = g.size(open, &cfg);
+    if !open {
         // The limits come off before the window shrinks to the strip.
         let _ = w.set_resizable(false);
         let _ = w.set_min_size(None::<PhysicalSize<u32>>);
@@ -168,13 +258,7 @@ pub fn set_drawer(app: &AppHandle, open: bool) {
     place_with(app, cfg.corner, size);
     if open {
         let _ = w.set_resizable(true);
-        let _ = w.set_min_size(Some(PhysicalSize::new(
-            DRAWER_MIN_WIDTH,
-            STRIP_HEIGHT + DRAWER_MIN_HEIGHT,
-        )));
-        if let Some(max) = max_size(app) {
-            let _ = w.set_max_size(Some(max));
-        }
+        limit(&w, g);
     }
     let _ = w.show();
     if open {
@@ -188,20 +272,22 @@ pub fn set_drawer(app: &AppHandle, open: bool) {
 /// while the drawer is closed (the strip's own resize on close arrives here too).
 #[tauri::command]
 pub fn dock_drawer_resized(app: AppHandle, store: State<Store>) -> DockView {
+    if display::changing() {
+        // Windows resized it, not the user.
+        HELD_BACK.store(true, Ordering::Relaxed);
+        return view_of(&app);
+    }
     if app.state::<DockState>().is_open() {
-        if let Some(size) = app
+        let now = app
             .get_webview_window(DOCK_LABEL)
-            .and_then(|w| w.outer_size().ok())
-        {
-            let width = size.width.max(DRAWER_MIN_WIDTH);
-            let height = size
-                .height
-                .saturating_sub(STRIP_HEIGHT)
-                .max(DRAWER_MIN_HEIGHT);
-            let _ = store.update(|c| {
-                c.dock.drawer_width = width;
-                c.dock.drawer_height = height;
-            });
+            .and_then(|w| Some((w.outer_size().ok()?, ground(&w)?)));
+        if let Some((size, g)) = now {
+            if let Some((width, height)) = g.remembered(size, &store.get().dock) {
+                let _ = store.update(|c| {
+                    c.dock.drawer_width = width;
+                    c.dock.drawer_height = height;
+                });
+            }
             place(&app, store.get().dock.corner);
         }
     }
@@ -244,8 +330,101 @@ pub fn prepare(app: &AppHandle) {
     let cfg = app.state::<Store>().get().dock;
     // Every start begins with the strip alone, whatever size the window was declared
     // with.
-    let _ = w.set_size(size_for(false, &cfg));
+    if let Some(g) = ground(&w) {
+        let _ = w.set_size(g.strip());
+    }
     place(app, cfg.corner);
+    remember_screen(app);
+}
+
+/// Where the user has the dock, across changes of the screens (`display`).
+struct Whereabouts {
+    /// The screen the user left it on, by its bounds.
+    home: Option<Area>,
+    /// The screen it was put on because that one was gone.
+    put_on: Option<Area>,
+}
+
+static WHEREABOUTS: Mutex<Whereabouts> = Mutex::new(Whereabouts {
+    home: None,
+    put_on: None,
+});
+/// The page reported a move or a resize while the screens were changing.
+static HELD_BACK: AtomicBool = AtomicBool::new(false);
+
+/// The dock is where the user has it. Not learned from the screen it was put on for want
+/// of its own: every move of the window is reported, that one too.
+fn remember_screen(app: &AppHandle) {
+    let on = app
+        .get_webview_window(DOCK_LABEL)
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .map(|m| {
+            Area::new(
+                (m.position().x, m.position().y),
+                (m.size().width, m.size().height),
+            )
+        });
+    let mut at = WHEREABOUTS.lock();
+    if on.is_some() && on != at.put_on {
+        *at = Whereabouts {
+            home: on,
+            put_on: None,
+        };
+    }
+}
+
+/// The screens are what they were after all: the report held back was a drag's.
+pub fn report_held_back(app: &AppHandle) {
+    if HELD_BACK.swap(false, Ordering::Relaxed) {
+        dock_snap(app.clone(), app.state());
+        dock_drawer_resized(app.clone(), app.state());
+    }
+}
+
+/// The screens changed (`display`): the dock in its corner of the screen it belongs on,
+/// at its size by that screen's scaling, an open drawer no larger than fits there.
+/// Whether it moved.
+pub fn screens_changed(app: &AppHandle, screens: &[Screen]) -> bool {
+    HELD_BACK.store(false, Ordering::Relaxed);
+    let Some(w) = app.get_webview_window(DOCK_LABEL) else {
+        return false;
+    };
+    let (Ok(at), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+        return false;
+    };
+    let cfg = app.state::<Store>().get().dock;
+    let open = app.state::<DockState>().is_open();
+    let now = Area::new((at.x, at.y), (size.width, size.height));
+    let screen = {
+        let mut dock = WHEREABOUTS.lock();
+        let Some(s) = display::dock_screen(dock.home, now, screens) else {
+            return false;
+        };
+        dock.put_on = (dock.home != Some(s.bounds)).then_some(s.bounds);
+        s
+    };
+    let g = Ground {
+        work: screen.work,
+        scale: screen.scale,
+    };
+    let put = |size: PhysicalSize<u32>| {
+        let (x, y) = g.place(cfg.corner, size);
+        let to = PhysicalPosition::new(x, y);
+        if w.outer_position().ok() != Some(to) {
+            let _ = w.set_position(to);
+        }
+    };
+    // There first: a screen with another scaling resizes the window as it arrives.
+    let wanted = g.size(open, &cfg);
+    put(wanted);
+    if open {
+        limit(&w, g);
+    }
+    if w.outer_size().ok() != Some(wanted) {
+        let _ = w.set_size(wanted);
+    }
+    put(w.outer_size().unwrap_or(wanted));
+    w.outer_position().ok() != Some(at)
 }
 
 /// Move the dock to `corner` of the monitor it is on (the primary one if none), at
@@ -265,32 +444,21 @@ fn place_with(app: &AppHandle, corner: Corner, size: PhysicalSize<u32>) {
     let Some(w) = app.get_webview_window(DOCK_LABEL) else {
         return;
     };
-    let monitor = w
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| w.primary_monitor().ok().flatten());
-    let Some(m) = monitor else {
-        return;
-    };
-    let area = m.work_area();
-    let left = area.position.x + DOCK_MARGIN;
-    let top = area.position.y + DOCK_MARGIN;
-    let right = area.position.x + area.size.width as i32 - size.width as i32 - DOCK_MARGIN;
-    let bottom = area.position.y + area.size.height as i32 - size.height as i32 - DOCK_MARGIN;
-    let (x, y) = match corner {
-        Corner::TopLeft => (left, top),
-        Corner::TopRight => (right, top),
-        Corner::BottomLeft => (left, bottom),
-        Corner::BottomRight => (right, bottom),
-    };
-    let _ = w.set_position(PhysicalPosition::new(x, y));
+    if let Some(g) = ground(&w) {
+        let (x, y) = g.place(corner, size);
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
 }
 
 /// After a drag: snap to the nearest corner of the monitor the dock is on, and
 /// remember it.
 #[tauri::command]
 pub fn dock_snap(app: AppHandle, store: State<Store>) -> Corner {
+    if display::changing() {
+        // Windows moved it, not the user: the corner stands.
+        HELD_BACK.store(true, Ordering::Relaxed);
+        return store.get().dock.corner;
+    }
     let corner = app
         .get_webview_window(DOCK_LABEL)
         .and_then(|w| {
@@ -312,6 +480,15 @@ pub fn dock_snap(app: AppHandle, store: State<Store>) -> Corner {
         .unwrap_or(store.get().dock.corner);
     let _ = store.update(|c| c.dock.corner = corner);
     place(&app, corner);
+    remember_screen(&app);
+    if app.state::<DockState>().is_open() {
+        // Dragged to a screen with another scaling, its limits are others too.
+        if let Some(w) = app.get_webview_window(DOCK_LABEL) {
+            if let Some(g) = ground(&w) {
+                limit(&w, g);
+            }
+        }
+    }
     // The corner decides which way the drawer unfolds: the page re-lays itself out.
     let _ = app.emit_to(DOCK_LABEL, STATE_EVENT, view_of(&app));
     corner
@@ -391,4 +568,125 @@ pub fn dock_menu(app: AppHandle, store: State<Store>) -> Result<(), String> {
         glass::popup_held(&app.state::<Engine>(), &menu, &w).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORK: Area = Area {
+        l: 1920,
+        t: 0,
+        r: 4480,
+        b: 1392,
+    };
+
+    fn at(scale: f64) -> Ground {
+        Ground { work: WORK, scale }
+    }
+
+    fn drawer(width: u32, height: u32) -> DockConfig {
+        DockConfig {
+            drawer_width: width,
+            drawer_height: height,
+            ..DockConfig::default()
+        }
+    }
+
+    fn wh(s: PhysicalSize<u32>) -> (u32, u32) {
+        (s.width, s.height)
+    }
+
+    /// To the pixel what it was when every size was physical.
+    #[test]
+    fn at_100_percent_every_size_and_place_is_the_number_itself() {
+        let g = at(1.0);
+        assert_eq!(wh(g.strip()), (470, 44));
+        assert_eq!(wh(g.least()), (640, 344));
+        assert_eq!(wh(g.most()), (2544, 1376));
+        assert_eq!(wh(g.open(&DockConfig::default())), (640, 664));
+        assert_eq!(wh(g.open(&drawer(1111, 777))), (1111, 821));
+        assert_eq!(wh(g.open(&drawer(100, 100))), (640, 344));
+        assert_eq!(wh(g.open(&drawer(9000, 9000))), (2544, 1376));
+        let place = |c| g.place(c, g.strip());
+        assert_eq!(place(Corner::TopLeft), (1928, 8));
+        assert_eq!(place(Corner::TopRight), (4480 - 470 - 8, 8));
+        assert_eq!(place(Corner::BottomLeft), (1928, 1392 - 44 - 8));
+        assert_eq!(place(Corner::BottomRight), (4480 - 470 - 8, 1392 - 44 - 8));
+    }
+
+    #[test]
+    fn the_strip_and_the_drawer_grow_with_the_scaling() {
+        let cfg = DockConfig::default();
+        let sizes = |s| (wh(at(s).strip()), wh(at(s).least()), wh(at(s).open(&cfg)));
+        assert_eq!(sizes(1.25), ((588, 55), (800, 430), (800, 830)));
+        assert_eq!(sizes(1.5), ((705, 66), (960, 516), (960, 996)));
+        assert_eq!(sizes(2.0), ((940, 88), (1280, 688), (1280, 1328)));
+        assert_eq!(
+            at(2.0).place(Corner::BottomRight, at(2.0).strip()),
+            (4480 - 940 - 16, 1392 - 88 - 16)
+        );
+    }
+
+    #[test]
+    fn a_drawer_dragged_to_a_size_is_that_size_again_at_every_scaling() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let g = at(scale);
+            let dragged = PhysicalSize::new(1501, 1101);
+            let (w, h) = g
+                .remembered(dragged, &DockConfig::default())
+                .expect("a size the user chose");
+            let again = g.open(&drawer(w, h));
+            assert!(
+                again.width.abs_diff(1501) <= 1 && again.height.abs_diff(1101) <= 1,
+                "{again:?} at {scale}"
+            );
+            // Reopened, it is not taken for a new choice: no drift.
+            assert_eq!(g.remembered(again, &drawer(w, h)), None);
+        }
+        // At 100 % a single pixel is a choice.
+        let one_more = PhysicalSize::new(641, 664);
+        assert_eq!(
+            at(1.0).remembered(one_more, &DockConfig::default()),
+            Some((641, 620))
+        );
+    }
+
+    #[test]
+    fn a_drawer_cut_to_a_small_screen_is_not_remembered_so() {
+        let cfg = drawer(1400, 1300);
+        assert_eq!(wh(at(1.0).open(&cfg)), (1400, 1344));
+        let small = Ground {
+            work: Area {
+                l: 0,
+                t: 0,
+                r: 1280,
+                b: 672,
+            },
+            scale: 1.0,
+        };
+        assert_eq!(wh(small.open(&cfg)), (1264, 656));
+        assert_eq!(small.remembered(small.open(&cfg), &cfg), None);
+        // A screen too small for the least drawer at its scaling: what there is, and
+        // the limits still agree.
+        let dense = Ground {
+            scale: 2.0,
+            ..small
+        };
+        assert_eq!(wh(dense.open(&cfg)), (1248, 640));
+        assert_eq!(wh(dense.least()), (1248, 640));
+    }
+
+    /// A drawer stored in physical pixels by an earlier version: the same at 100 %, and
+    /// elsewhere larger than it was but on the screen.
+    #[test]
+    fn a_size_from_an_older_config_gives_a_drawer_that_fits() {
+        let old = drawer(960, 930); // the default as an earlier version had it at 150 %
+        assert_eq!(wh(at(1.0).open(&old)), (960, 974));
+        for scale in [1.25, 1.5, 2.0] {
+            let (got, most) = (at(scale).open(&old), at(scale).most());
+            assert!(got.width >= 960 && got.width <= most.width);
+            assert!(got.height >= 974 && got.height <= most.height);
+        }
+    }
 }

@@ -9,6 +9,7 @@ mod capture;
 mod config;
 mod diff;
 mod diffwin;
+mod display;
 mod dock;
 mod explain;
 mod follow_session;
@@ -19,6 +20,7 @@ mod notifier;
 mod panel;
 mod picture;
 mod probe;
+mod revive;
 pub mod session;
 mod session_end;
 pub mod spool;
@@ -212,15 +214,22 @@ pub fn run() {
                 });
             }
             keep_windows(app.handle());
+            revive::watch_all(app.handle());
             session_end::install();
             tray::install(app.handle())?;
             glass::prepare_overlays(app.handle());
             glass::restore(app.handle());
             dock::prepare(app.handle());
+            display::install(app.handle());
             if let Err(e) = glass::register_hotkeys(app.handle()) {
                 eprintln!("reviewglass: hotkeys not registered: {e}");
             }
             autostart::note_start();
+            let store = app.state::<config::Store>();
+            if !store.dropped().is_empty() {
+                let names = store.dropped().join(",");
+                stall::note("config", format!("unreadable, now at defaults: {names}"));
+            }
             panel::spawn_usage_loop(app.handle().clone());
             spawn_integration_check(app.handle().clone());
             glass::spawn_lens_rider(app.handle().clone());

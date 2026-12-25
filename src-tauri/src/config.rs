@@ -1,14 +1,18 @@
 //! Config store (rg.config-store).
 //!
 //! JSON under the user profile, written atomically, containing no secrets. A corrupt
-//! file resets to defaults with a visible notice rather than failing to start.
+//! file resets to defaults with a visible notice rather than failing to start. A file
+//! that is JSON but holds a value of the wrong type loses that one setting, never the
+//! others (adr.rg.011's rule for Claude Code's data, held to our own).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 pub use crate::dock::DockConfig;
 pub use crate::explain::ExplainConfig;
@@ -165,6 +169,63 @@ pub struct IntegrationConfig {
     pub offered: bool,
 }
 
+impl Config {
+    /// The config a file holds, and the settings in it that could not be read, by name
+    /// ("glass.zoom"): those are the defaults. An error is a file that is not JSON, or
+    /// holds something other than an object.
+    fn read(bytes: &[u8]) -> Result<(Self, Vec<String>), serde_json::Error> {
+        let file: Map<String, Value> = serde_json::from_slice(bytes)?;
+        let mut dropped = Vec::new();
+        let config = Self {
+            glass: section(&file, "glass", &mut dropped),
+            dock: section(&file, "dock", &mut dropped),
+            hotkeys: section(&file, "hotkeys", &mut dropped),
+            alerts: section(&file, "alerts", &mut dropped),
+            diff: section(&file, "diff", &mut dropped),
+            explain: section(&file, "explain", &mut dropped),
+            diff_window: section(&file, "diff_window", &mut dropped),
+            integration: section(&file, "integration", &mut dropped),
+        };
+        Ok((config, dropped))
+    }
+}
+
+/// One section of the file. Whole when every field fits; else field by field onto the
+/// defaults, so a value of the wrong type costs that field alone. A name the section
+/// does not have (a newer or an older version's) is no error and is passed over.
+fn section<T>(file: &Map<String, Value>, name: &str, dropped: &mut Vec<String>) -> T
+where
+    T: Default + Serialize + DeserializeOwned,
+{
+    let Some(value) = file.get(name) else {
+        return T::default();
+    };
+    // Only an object is a section: serde would read a list as its fields in order.
+    let Value::Object(fields) = value else {
+        dropped.push(name.to_string());
+        return T::default();
+    };
+    if let Ok(whole) = T::deserialize(value) {
+        return whole;
+    }
+    let Ok(mut kept) = serde_json::to_value(T::default()) else {
+        dropped.push(name.to_string());
+        return T::default();
+    };
+    for (key, v) in fields {
+        let before = kept.get(key).cloned();
+        kept[key.as_str()] = v.clone();
+        if T::deserialize(&kept).is_err() {
+            dropped.push(format!("{name}.{key}"));
+            // Known to the section, or it could not have failed.
+            if let Some(b) = before {
+                kept[key.as_str()] = b;
+            }
+        }
+    }
+    T::deserialize(&kept).unwrap_or_default()
+}
+
 /// What happened when the file was loaded, for the panel to show once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -185,15 +246,21 @@ pub struct Store {
     /// the older snapshot on disk. Taken before `config`, and by `update` alone.
     saved: Mutex<bool>,
     outcome: LoadOutcome,
+    /// The settings in the file that could not be read, by name.
+    dropped: Vec<String>,
 }
 
 impl Store {
     /// Load from `dir/config.json`, creating the directory on first save.
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("config.json");
+        let mut dropped = Vec::new();
         let (mut config, outcome) = match fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<Config>(&bytes) {
-                Ok(c) => (c, LoadOutcome::Loaded),
+            Ok(bytes) => match Config::read(&bytes) {
+                Ok((c, d)) => {
+                    dropped = d;
+                    (c, LoadOutcome::Loaded)
+                }
                 Err(_) => {
                     let _ = fs::rename(&path, path.with_extension("json.bak"));
                     (Config::default(), LoadOutcome::ResetCorrupt)
@@ -215,7 +282,14 @@ impl Store {
             config: Mutex::new(config),
             saved: Mutex::new(false),
             outcome,
+            dropped,
         }
+    }
+
+    /// The settings in the file that were of the wrong type and are at their defaults,
+    /// for the log: names, never values.
+    pub fn dropped(&self) -> &[String] {
+        &self.dropped
     }
 
     pub fn outcome(&self) -> LoadOutcome {
@@ -328,6 +402,106 @@ mod tests {
         assert_eq!(s.outcome(), LoadOutcome::ResetCorrupt);
         assert_eq!(s.get(), Config::default());
         assert!(d.join("config.json.bak").exists());
+    }
+
+    #[test]
+    fn a_file_cut_short_or_not_an_object_is_corrupt() {
+        for (i, body) in [r#"{"glass":{"zoom":2.5,"wid"#, "", "[]", "null", "3"]
+            .iter()
+            .enumerate()
+        {
+            let d = tmpdir(&format!("cut-{i}"));
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("config.json"), body).unwrap();
+            let s = Store::open(&d);
+            assert_eq!(s.outcome(), LoadOutcome::ResetCorrupt, "{body}");
+            assert_eq!(s.get(), Config::default());
+            assert_eq!(
+                fs::read_to_string(d.join("config.json.bak")).unwrap(),
+                *body
+            );
+        }
+    }
+
+    /// A config with every section away from its defaults.
+    fn all_changed() -> Config {
+        let mut c = Config::default();
+        c.glass.zoom = 3.0;
+        c.glass.x = Some(-1200);
+        c.glass.pinned = true;
+        c.dock.corner = crate::dock::Corner::BottomRight;
+        c.dock.drawer_width = 900;
+        c.hotkeys.toggle_glass = "Ctrl+Alt+H".into();
+        c.alerts.thresholds = vec![50.0];
+        c.diff.denylist = vec!["*.secret".into()];
+        c.explain.local_port = 8080;
+        c.diff_window.side = Some(crate::diffwin::Side::Left);
+        c.integration.offered = true;
+        c
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_type_costs_that_setting_alone() {
+        let d = tmpdir("lenient");
+        fs::create_dir_all(&d).unwrap();
+        let mut file = serde_json::to_value(all_changed()).unwrap();
+        file["glass"]["zoom"] = "three".into();
+        file["glass"]["see_through_pct"] = 300.into(); // past a u8
+        file["dock"]["corner"] = "middle".into();
+        file["alerts"]["thresholds"] = 75.into();
+        file["glass"]["future"] = 1.into();
+        file["newer_section"] = true.into();
+        fs::write(d.join("config.json"), file.to_string()).unwrap();
+
+        let s = Store::open(&d);
+        assert_eq!(s.outcome(), LoadOutcome::Loaded);
+        assert_eq!(
+            s.dropped(),
+            [
+                "glass.zoom",
+                "glass.see_through_pct",
+                "dock.corner",
+                "alerts.thresholds"
+            ]
+        );
+        let mut want = all_changed();
+        want.glass.zoom = GlassConfig::default().zoom;
+        want.glass.see_through_pct = GlassConfig::default().see_through_pct;
+        want.dock.corner = Default::default();
+        want.alerts.thresholds = AlertConfig::default().thresholds;
+        assert_eq!(s.get(), want);
+        assert!(!d.join("config.json.bak").exists());
+        // The next save writes what is in effect.
+        s.update(|c| c.glass.halo = false).unwrap();
+        let again = Store::open(&d);
+        assert!(again.dropped().is_empty());
+        assert_eq!(again.get(), s.get());
+    }
+
+    #[test]
+    fn a_section_that_is_no_section_is_its_defaults() {
+        let d = tmpdir("section");
+        fs::create_dir_all(&d).unwrap();
+        let mut file = serde_json::to_value(all_changed()).unwrap();
+        file["glass"] = serde_json::json!([1, 2, 3]);
+        file["hotkeys"] = Value::Null;
+        fs::write(d.join("config.json"), file.to_string()).unwrap();
+        let s = Store::open(&d);
+        assert_eq!(s.dropped(), ["glass", "hotkeys"]);
+        let want = Config {
+            glass: GlassConfig::default(),
+            hotkeys: Hotkeys::default(),
+            ..all_changed()
+        };
+        assert_eq!(s.get(), want);
+    }
+
+    #[test]
+    fn a_whole_config_is_read_as_it_was_written() {
+        let bytes = serde_json::to_vec(&all_changed()).unwrap();
+        let (c, dropped) = Config::read(&bytes).unwrap();
+        assert_eq!(c, all_changed());
+        assert!(dropped.is_empty());
     }
 
     #[test]

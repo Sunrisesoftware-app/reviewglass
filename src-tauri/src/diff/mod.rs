@@ -69,7 +69,9 @@ const SNAPSHOT_BUDGET: usize = 64 * 1024 * 1024;
 /// Event sent to the dock (the drawer's host) when the list changed.
 pub const UPDATE_EVENT: &str = "diff:update";
 /// A file larger than this is not shown line by line: neither as a new file's diff
-/// nor in the whole-file view (P4b).
+/// nor in the whole-file view (P4b). A tracked file's diff longer than this is not shown
+/// either: the drawer asks for every listed diff at once, and draws the chosen one
+/// whole.
 pub(crate) const MAX_SHOWN_BYTES: u64 = 512 * 1024;
 
 /// File-name patterns never handed to git (spec 6.3): the edit still shows in the
@@ -92,7 +94,7 @@ pub enum DiffStatus {
     Denied,
     /// The path no longer exists (deleted, or a path git cannot see).
     Missing,
-    /// A new file too large to show line by line.
+    /// A new file, or a tracked file's diff, too large to show line by line.
     TooLarge,
     /// Git says the content is binary.
     Binary,
@@ -517,6 +519,13 @@ pub fn diff_for_with(
                     view.status = DiffStatus::Binary;
                     view.reason = Some("git reports binary content".into());
                 }
+                Some(NumStat::Lines(a, r)) if text.len() as u64 > MAX_SHOWN_BYTES => {
+                    view.status = DiffStatus::TooLarge;
+                    view.reason = Some(format!(
+                        "a diff of {} KB (+{a} \u{2212}{r}); too large to show line by line",
+                        text.len() / 1024
+                    ));
+                }
                 Some(NumStat::Lines(a, r)) => {
                     view.status = DiffStatus::Changed;
                     view.baseline = Some(Baseline::Head);
@@ -539,6 +548,10 @@ pub fn diff_for_with(
             view.status = DiffStatus::GitFailed;
             view.reason = Some(format!("git could not be run: {e}"));
         }
+    }
+    if view.status == DiffStatus::TooLarge {
+        // Nothing to mark; the copy is still remembered, for the edit after this one.
+        return (view, read_text(path).ok());
     }
     if !matches!(view.status, DiffStatus::Changed | DiffStatus::Unchanged) {
         return (view, None);
@@ -1191,6 +1204,35 @@ mod tests {
         );
         assert!(v.repo_root.is_some());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_tracked_files_diff_past_the_cap_is_named_not_shown() {
+        let Some(root) = repo("big-diff") else { return };
+        let f = root.join("a.txt");
+        // One line per number: a rewrite of the file is a diff of it twice over.
+        let lines = |tag: &str| -> String {
+            (0..20_000)
+                .map(|i| format!("{tag} line {i} of a file\n"))
+                .collect()
+        };
+        fs::write(&f, lines("new")).unwrap();
+        let g = |args: &[&str]| assert!(git(&root, args).unwrap().status.success());
+        g(&["add", "a.txt"]);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        g(&[&who[..], &["commit", "-q", "-m", "big"]].concat());
+        fs::write(&f, lines("other")).unwrap();
+        let (v, text) = diff_for_with(&event(&f), &[], None);
+        assert_eq!(v.status, DiffStatus::TooLarge);
+        assert!(v.unified.is_none() && v.fresh.is_empty());
+        let why = v.reason.unwrap();
+        assert!(why.contains("+20000") && why.contains("too large"), "{why}");
+        assert_eq!(text.is_some(), read_text(&f).is_ok());
+        // A small edit of the same file is shown as ever.
+        fs::write(&f, lines("new") + "one more\n").unwrap();
+        let v = diff_for(&event(&f), &[]);
+        assert_eq!(v.status, DiffStatus::Changed);
+        assert_eq!((v.added, v.removed), (Some(1), Some(0)));
     }
 
     #[test]
