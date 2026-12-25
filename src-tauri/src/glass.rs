@@ -2,7 +2,7 @@
 //! calls, the global hotkeys, self-exclusion from capture, and persistence of
 //! geometry, zoom and freeze state through the config store.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -199,17 +199,35 @@ pub fn restore(app: &AppHandle) {
     }
 }
 
-/// Where the glass was put because the user's own place could not be reached. The page
-/// reports that move like any other; it is not stored over theirs.
+/// Where the glass was put because the user's own place could not be reached: it is away
+/// from home until the screens let it back, or until the user gives it a new place. The
+/// page reports every move; one made by Fit, a pane's lock or this module while the glass
+/// is away is not stored over the user's place (`is_users_place`).
 static PUT: parking_lot::Mutex<Option<(i32, i32)>> = parking_lot::Mutex::new(None);
-/// The page reported a move while the screens were changing.
-static HELD_BACK: AtomicBool = AtomicBool::new(false);
+/// The page reported a move while the screens were changing, and whether it was made by
+/// hand.
+static HELD_BACK: parking_lot::Mutex<Option<bool>> = parking_lot::Mutex::new(None);
+
+/// Whether a reported place is one to keep as the user's. At home every place is, as it
+/// always was. Away from it only a move made by hand is, or any move with no `home` to go
+/// back to; the place the glass was put in never is, whatever the page took that move for.
+fn is_users_place(
+    put: Option<(i32, i32)>,
+    home: Option<(i32, i32)>,
+    at: (i32, i32),
+    by_hand: bool,
+) -> bool {
+    match put {
+        None => true,
+        Some(p) => p != at && (by_hand || home.is_none()),
+    }
+}
 
 /// The screens changed (`display`): the glass where the user left it if that can be
 /// reached, else brought to the nearest place that can, at the size it has. Whether it
 /// moved. The Lens rides the cursor and is wherever that is.
 pub fn screens_changed(app: &AppHandle, screens: &[crate::display::Screen]) -> bool {
-    HELD_BACK.store(false, Ordering::Relaxed);
+    *HELD_BACK.lock() = None;
     if app.state::<Engine>().mode() == Mode::Lens {
         return false;
     }
@@ -233,14 +251,18 @@ pub fn screens_changed(app: &AppHandle, screens: &[crate::display::Screen]) -> b
 
 /// The screens are what they were after all: the report held back was a drag's.
 pub fn report_held_back(app: &AppHandle) {
-    if !HELD_BACK.swap(false, Ordering::Relaxed) || app.state::<Engine>().mode() == Mode::Lens {
+    let held = HELD_BACK.lock().take();
+    let Some(by_hand) = held else {
+        return;
+    };
+    if app.state::<Engine>().mode() == Mode::Lens {
         return;
     }
     let at = app
         .get_webview_window(GLASS_LABEL)
         .and_then(|w| w.outer_position().ok());
     if let Some(p) = at {
-        glass_save_position(app.state(), p.x, p.y);
+        glass_save_position(app.state(), p.x, p.y, by_hand);
     }
 }
 
@@ -386,6 +408,9 @@ pub fn set_frozen_inner(app: &AppHandle, engine: &Engine, frozen: bool) {
                 c.glass.y = Some(p.y);
             }
         });
+        if pos.is_some() {
+            *PUT.lock() = None;
+        }
     }
     engine.set_mode(if frozen { Mode::Frozen } else { Mode::Follow });
     let src = engine.source();
@@ -423,6 +448,7 @@ pub fn set_lens_inner(app: &AppHandle, engine: &Engine, lens: bool) {
                 c.glass.x = Some(p.x);
                 c.glass.y = Some(p.y);
             });
+            *PUT.lock() = None;
         }
     }
     let _ = store.update(|c| {
@@ -1048,17 +1074,24 @@ pub fn glass_set_pinned(
             c.glass.height = height;
         }
     });
+    if pinned {
+        *PUT.lock() = None;
+    }
 }
 
+/// The glass's place after a move, reported by its page; `by_hand` when the user dragged
+/// it or its edge.
 #[tauri::command]
-pub fn glass_save_position(store: State<Store>, x: i32, y: i32) {
+pub fn glass_save_position(store: State<Store>, x: i32, y: i32, by_hand: bool) {
     if crate::display::changing() {
-        HELD_BACK.store(true, Ordering::Relaxed);
+        let mut held = HELD_BACK.lock();
+        *held = Some(by_hand || held.unwrap_or(false));
         return;
     }
+    let cfg = store.get().glass;
     {
         let mut put = PUT.lock();
-        if *put == Some((x, y)) {
+        if !is_users_place(*put, cfg.x.zip(cfg.y), (x, y), by_hand) {
             return;
         }
         *put = None;
@@ -1149,6 +1182,33 @@ mod tests {
         assert!(!over_picture((700, 200), (100, 50), pic));
         assert!(!over_picture((300, 390), (100, 50), pic));
     }
+
+    #[test]
+    fn at_home_every_reported_place_is_kept() {
+        for by_hand in [false, true] {
+            assert!(is_users_place(None, Some((2500, 300)), (10, 20), by_hand));
+            assert!(is_users_place(None, None, (10, 20), by_hand));
+        }
+    }
+
+    #[test]
+    fn away_from_home_only_a_move_by_hand_is_kept() {
+        // The user's place is on a monitor that is gone; the glass waits at `put`.
+        let (home, put) = (Some((2500, 300)), Some((1020, 300)));
+        for by_hand in [false, true] {
+            assert!(!is_users_place(put, home, (1020, 300), by_hand), "the put");
+        }
+        assert!(!is_users_place(put, home, (400, 300), false), "Fit, a lock");
+        assert!(is_users_place(put, home, (400, 300), true), "a drag");
+    }
+
+    #[test]
+    fn with_no_place_of_the_users_only_the_put_itself_is_not_kept() {
+        let put = Some((1020, 300));
+        assert!(!is_users_place(put, None, (1020, 300), false));
+        assert!(is_users_place(put, None, (400, 300), false));
+    }
+
     use crate::capture::{PaneFrame, SourceRect};
 
     #[test]

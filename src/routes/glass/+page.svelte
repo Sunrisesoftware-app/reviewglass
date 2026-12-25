@@ -276,7 +276,16 @@
       pinnedNotice();
       return;
     }
+    byHand = true;
     void win.startDragging();
+  }
+  /** A drag or a resize the user started is going on: the moves it makes are theirs, and
+   *  the core keeps their place even while the glass is away from its own screen. The
+   *  system runs the drag and tells nobody when it ends; the first pointer event here
+   *  with no button down does. */
+  let byHand = false;
+  function onpointermove(e: PointerEvent) {
+    if (e.buttons === 0) byHand = false;
   }
   let pinnedNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   function pinnedNotice() {
@@ -605,18 +614,23 @@
       pinnedNotice();
       return;
     }
+    byHand = true;
     void win.startResizeDragging(dir);
   }
 
   onMount(() => {
     const unlisten: (() => void)[] = [];
     let saveTimer: ReturnType<typeof setTimeout> | undefined;
+    let movedByHand = false;
     const savePosition = () => {
       if (lens) return; // the lens moves every few ms; its position is not a setting
+      movedByHand ||= byHand;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(async () => {
+        const hand = movedByHand;
+        movedByHand = false;
         const p = await win.outerPosition();
-        await invoke("glass_save_position", { x: p.x, y: p.y });
+        await invoke("glass_save_position", { x: p.x, y: p.y, byHand: hand });
       }, 400);
     };
 
@@ -767,7 +781,7 @@
   });
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {onpointermove} />
 
 <div
   class="glass {mode}"
