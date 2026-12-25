@@ -189,8 +189,27 @@ pub fn glass_set_shape(app: AppHandle, tab_w: u32, tab_h: u32) {
     crate::diffwin::follow_glass(&app);
 }
 
-/// Restore geometry and mode from the config store at startup. The glass itself
-/// starts hidden: the dock is what shows it (adr.rg.018).
+/// The engine as every start has it, before any window exists: off, in the saved mode.
+/// Tauri's pages can ask for the state before `setup` runs; a page that was told "shown",
+/// left in the file by the run before, polled for frames at the full rate behind a hidden
+/// window until the glass was next switched on (stall.log 23.11.2026, 17:03-17:12: 1370
+/// polls a minute, no frame). The config opens with the glass hidden (`Store::open`).
+pub fn prime(engine: &Engine, store: &Store) {
+    let cfg = store.get().glass;
+    engine.set_view(cfg.width, cfg.height, cfg.zoom);
+    engine.set_pane_lock(cfg.pane_lock);
+    if cfg.lens {
+        engine.set_mode(Mode::Lens);
+    } else if cfg.frozen {
+        // A restored still has no pixels in hand until one frame arrives; the engine
+        // lets exactly one through and then holds (see Engine::freeze_at).
+        engine.freeze_at(cfg.frozen_x, cfg.frozen_y);
+    }
+}
+
+/// Restore the glass's geometry from the config store at startup; the mode is in place
+/// already (`prime`). The glass itself starts hidden: the dock is what shows it
+/// (adr.rg.018).
 pub fn restore(app: &AppHandle) {
     let store = app.state::<Store>();
     let engine = app.state::<Engine>();
@@ -202,18 +221,9 @@ pub fn restore(app: &AppHandle) {
         }
         let _ = w.hide();
     }
-    engine.set_enabled(false);
-    let _ = store.update(|c| c.glass.visible = false);
-    engine.set_view(cfg.width, cfg.height, cfg.zoom);
-    engine.set_pane_lock(cfg.pane_lock);
     if cfg.lens {
         set_lens_inner(app, &engine, true);
-    } else if cfg.frozen {
-        engine.freeze_at(cfg.frozen_x, cfg.frozen_y);
     }
-    // A restored still has no pixels in hand until one frame arrives; the engine lets
-    // exactly one through and then holds (see Engine::freeze_at).
-    let _ = engine.is_still();
 }
 
 /// Change the glass on/off shortcut at runtime: parse it, drop every registered
@@ -1139,6 +1149,27 @@ mod tests {
         assert!(!over_picture((300, 390), (100, 50), pic));
     }
     use crate::capture::{PaneFrame, SourceRect};
+
+    #[test]
+    fn before_any_window_the_glass_is_hidden_and_in_its_saved_mode() {
+        let d = std::env::temp_dir().join(format!("reviewglass-prime-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // The run before ended with a still on screen.
+        Store::open(&d)
+            .update(|c| {
+                c.glass.visible = true;
+                c.glass.frozen = true;
+                c.glass.zoom = 3.0;
+            })
+            .unwrap();
+        let (engine, store) = (Engine::new(), Store::open(&d));
+        prime(&engine, &store);
+        let s = state_of(&engine, &store);
+        assert!(!s.visible && !engine.is_enabled());
+        assert!(s.frozen);
+        assert_eq!(s.zoom, 3.0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn the_finder_is_the_box_alone_or_the_frame_with_the_box_inside() {

@@ -217,14 +217,15 @@ pub fn file_view(view: &DiffView, denylist: &[String]) -> FileView {
 }
 
 /// The whole file for one path the Diff tab lists. A path the diff loop has not seen
-/// since start is refused without a read.
+/// since start is refused without a read. Off the main thread (`async`): it takes the
+/// diff loop's lock and reads a file.
 #[tauri::command]
-pub fn panel_file_view(
-    state: State<DiffState>,
-    store: State<crate::config::Store>,
+pub async fn panel_file_view(
+    state: State<'_, DiffState>,
+    store: State<'_, crate::config::Store>,
     path: String,
-) -> FileView {
-    crate::stall::command(
+) -> Result<FileView, String> {
+    Ok(crate::stall::timed(
         "panel_file_view",
         || {
             let denylist = store.get().diff.denylist;
@@ -234,7 +235,7 @@ pub fn panel_file_view(
             }
         },
         |f| format!("text_bytes={}", f.text.as_ref().map_or(0, String::len)),
-    )
+    ))
 }
 
 #[cfg(test)]

@@ -223,8 +223,12 @@ fn run(app: AppHandle) {
         }
         was_down = down;
 
-        // A step to the neighbouring pane, by a key.
-        if let Some(forward) = std::mem::take(&mut *app.state::<FrameState>().step.lock()) {
+        // A step to the neighbouring pane, by a key. Taken out before the `if let`: a
+        // guard in its condition lives to the end of its body, and the body reads the
+        // Claude app through UI Automation while a second press of the key waits for
+        // this lock on the main thread.
+        let step = app.state::<FrameState>().step.lock().take();
+        if let Some(forward) = step {
             match (lock.as_ref(), reader.as_ref()) {
                 (Some(l), Some(r)) => {
                     let next = r.neighbour(&l.pane.element, forward).and_then(|el| {

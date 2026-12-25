@@ -410,6 +410,15 @@ pub async fn toggle(app: AppHandle) -> Result<bool, String> {
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
+    // Closed by Alt+F4 or from Alt+Tab, not by `toggle`: the glass's button goes out
+    // and nothing is attached any more.
+    let handle = app.clone();
+    w.on_window_event(move |e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) && !crate::shutting_down() {
+            ATTACHED.store(0, Ordering::Relaxed);
+            let _ = handle.emit(OPEN_EVENT, false);
+        }
+    });
     let _ = w.set_size(PhysicalSize::new(place.width, place.height));
     let _ = w.set_position(PhysicalPosition::new(place.x, place.y));
     ATTACHED.store(attach.map_or(0, |(s, _)| s.code()), Ordering::Relaxed);

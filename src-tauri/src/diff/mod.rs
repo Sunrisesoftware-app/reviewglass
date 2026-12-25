@@ -38,11 +38,12 @@ pub mod file;
 pub mod worktree;
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
+use std::process::{Command, Output, Stdio};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -169,6 +170,9 @@ pub struct DiffState {
     /// The last project's uncommitted changes shown for a session with no recent edits
     /// (adr.rg.031): the whole-file view is offered on them too.
     worktree: Mutex<Vec<DiffView>>,
+    /// The last uncommitted changes read for each session shown, and what they were read
+    /// from: nothing is diffed again while that is the same.
+    worktree_kept: Mutex<Vec<Arc<worktree::Kept>>>,
 }
 
 impl Default for DiffState {
@@ -187,6 +191,7 @@ impl DiffState {
             seen: Mutex::new(HashSet::new()),
             unreadable: Mutex::new(0),
             worktree: Mutex::new(Vec::new()),
+            worktree_kept: Mutex::new(Vec::new()),
         }
     }
 
@@ -209,6 +214,18 @@ impl DiffState {
     /// latest tool and time, and one diff answers for the whole burst), and the working
     /// copy is remembered for the next edit.
     pub fn absorb(&self, events: Vec<ChangeEvent>, denylist: &[String]) {
+        self.absorb_with(events, |ev, previous| diff_for_with(ev, denylist, previous));
+    }
+
+    /// `absorb`, with the diff of one event as a parameter. No lock is held while a diff
+    /// runs or a transcript is read: git takes tens of milliseconds a call, most of a
+    /// second on a busy machine, and a batch is five calls for every file edited in the
+    /// hour before the start. The panel's commands wait on these locks.
+    fn absorb_with(
+        &self,
+        events: Vec<ChangeEvent>,
+        mut diff: impl FnMut(&ChangeEvent, Option<&str>) -> (DiffView, Option<String>),
+    ) {
         let mut latest: HashMap<String, ChangeEvent> = HashMap::new();
         let mut order: Vec<String> = Vec::new();
         for ev in events {
@@ -220,26 +237,28 @@ impl DiffState {
             }
             latest.insert(p, ev);
         }
-        // A name for each session met for the first time, read before the lists are
-        // locked: it may mean reading a transcript's tail.
-        {
-            let mut labels = self.labels.lock();
-            for ev in latest.values() {
-                if let Some(id) = &ev.session_id {
-                    if !labels.contains_key(id) {
-                        if let Some(l) = label_for(ev) {
-                            labels.insert(id.clone(), l);
-                        }
-                    }
+        // A name for each session met for the first time: it may mean reading a
+        // transcript's tail.
+        for ev in latest.values() {
+            let Some(id) = &ev.session_id else { continue };
+            let known = self.labels.lock().contains_key(id);
+            if !known {
+                if let Some(l) = label_for(ev) {
+                    self.labels.lock().insert(id.clone(), l);
                 }
             }
         }
-        let mut views = self.views.lock();
-        let mut snapshots = self.snapshots.lock();
+        let mut done = Vec::with_capacity(order.len());
         for p in order {
             let ev = latest.remove(&p).expect("just inserted");
-            let previous = snapshots.get(&p).map(String::as_str);
-            let (view, text) = diff_for_with(&ev, denylist, previous);
+            // Copied out: only this thread changes it, but the panel reads beside it.
+            let previous = self.snapshots.lock().get(&p).cloned();
+            let (view, text) = diff(&ev, previous.as_deref());
+            done.push((p, view, text));
+        }
+        let mut views = self.views.lock();
+        let mut snapshots = self.snapshots.lock();
+        for (p, view, text) in done {
             match text {
                 Some(t) => {
                     snapshots.insert(p, t);
@@ -456,9 +475,15 @@ pub fn diff_for_with(
     view.place = place_in_repo(&project_name(&root, common.as_deref()), &rel);
     let rel_git = rel.replace('\\', "/");
 
-    let tracked = git(&root, &["ls-files", "--error-unmatch", "--", &rel_git])
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+    let tracked = match git(&root, &["ls-files", "--error-unmatch", "--", &rel_git]) {
+        Ok(o) => o.status.success(),
+        // Not an answer: a git that did not reply says nothing about the file.
+        Err(e) => {
+            view.status = DiffStatus::GitFailed;
+            view.reason = Some(format!("git could not be run: {e}"));
+            return (view, None);
+        }
+    };
     let has_head = git(&root, &["rev-parse", "--verify", "-q", "HEAD"])
         .map(|o| o.status.success())
         .unwrap_or(false);
@@ -798,14 +823,16 @@ fn is_aside_under(path: &str, roots: &[String]) -> bool {
 fn relative(root: &Path, path: &Path) -> Option<String> {
     let r = canonical(root);
     let p = canonical(path);
-    if p.len() > r.len() + 1
-        && p[..r.len()].eq_ignore_ascii_case(&r)
-        && p.as_bytes()[r.len()] == b'\\'
-    {
-        Some(p[r.len() + 1..].to_string())
-    } else {
-        None
-    }
+    strip_root(&r, &p)
+}
+
+/// `path` below `root`, both canonical. The two may share no prefix at all (a junction,
+/// a substituted drive), so the cut may fall inside a letter of `path`: `get`, never a
+/// slice, or a folder named with an "ä" ends the app.
+fn strip_root(root: &str, path: &str) -> Option<String> {
+    let head = path.get(..root.len())?;
+    let rest = path.get(root.len()..)?.strip_prefix('\\')?;
+    (head.eq_ignore_ascii_case(root) && !rest.is_empty()).then(|| rest.to_string())
 }
 
 /// The canonical form of a path when it exists (long names, no `\?\` prefix,
@@ -822,18 +849,79 @@ fn canonical(path: &Path) -> String {
     s.replace('/', "\\")
 }
 
+/// How long one git call may take. Far past a slow answer on a busy machine; a call that
+/// reaches it (a network drive gone, a helper waiting for something) will not answer.
+const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Run git in `dir` without a console window: this is a GUI process, and a bare
 /// `Command` would flash one per call.
-fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+///
+/// A read surface, so two of git's own habits are off: `GIT_OPTIONAL_LOCKS=0` keeps
+/// `status` and `diff` from taking `index.lock` to refresh the index, which would write
+/// into the repository and could fail an agent's own git command at that moment; and no
+/// file-system monitor daemon is started, which would outlive the call.
+fn git(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(dir).args(args);
+    cmd.args(["-c", "core.fsmonitor=false", "-C"])
+        .arg(dir)
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.output()
+    output_within(cmd, GIT_TIMEOUT)
+}
+
+/// `Command::output` with a time limit: past it the process is ended and the answer is
+/// `TimedOut`. The pipes are read on threads of their own, so a full one never stalls
+/// the child, and a grandchild that keeps one open never holds the caller.
+fn output_within(mut cmd: Command, limit: Duration) -> std::io::Result<Output> {
+    fn drain<R: Read + Send + 'static>(from: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut r) = from {
+                let _ = r.read_to_end(&mut buf);
+            }
+            let _ = tx.send(buf);
+        });
+        rx
+    }
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = Instant::now() + limit;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let read = out
+        .recv_timeout(left())
+        .and_then(|o| err.recv_timeout(left()).map(|e| (o, e)));
+    if let Ok((stdout, stderr)) = read {
+        // Both pipes are closed: the process is on its way out.
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            if left().is_zero() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let _ = child.kill();
+    Err(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        format!("no answer in {} s", limit.as_secs()),
+    ))
 }
 
 // ---- commands -------------------------------------------------------------
@@ -894,9 +982,14 @@ fn sessions_of(
     out
 }
 
+/// Off the main thread (`async`): it takes the diff loop's locks and hands over every
+/// listed diff's text.
 #[tauri::command]
-pub fn panel_diffs(state: State<DiffState>, panel: State<crate::panel::PanelState>) -> DiffTab {
-    crate::stall::command(
+pub async fn panel_diffs(
+    state: State<'_, DiffState>,
+    panel: State<'_, crate::panel::PanelState>,
+) -> Result<DiffTab, String> {
+    Ok(crate::stall::timed(
         "panel_diffs",
         || {
             let views = state.views();
@@ -916,7 +1009,7 @@ pub fn panel_diffs(state: State<DiffState>, panel: State<crate::panel::PanelStat
                 .sum();
             format!("views={} diff_bytes={bytes}", t.views.len())
         },
-    )
+    ))
 }
 
 /// Test helpers shared by this module's and `file`'s tests.
@@ -973,6 +1066,63 @@ mod tests {
     use super::testutil::{event, repo, strings};
     use super::*;
     use std::fs;
+
+    /// The panel's commands take these locks. Held across a batch of git calls, they
+    /// froze whoever asked for as long as the batch took.
+    #[test]
+    fn no_lock_is_held_while_a_diff_runs() {
+        let s = DiffState::new();
+        let mut asked = 0;
+        for _ in 0..2 {
+            s.absorb_with(
+                vec![
+                    event(Path::new("E:\\p\\a.rs")),
+                    event(Path::new("E:\\p\\b.rs")),
+                ],
+                |ev, previous| {
+                    asked += 1;
+                    assert!(s.views.try_lock().is_some());
+                    assert!(s.snapshots.try_lock().is_some());
+                    assert!(s.labels.try_lock().is_some());
+                    assert_eq!(previous.is_some(), asked > 2, "the last copy is handed on");
+                    let (view, _) = diff_for_with(ev, &strings(&["*"]), None);
+                    (view, Some("text".into()))
+                },
+            );
+        }
+        assert_eq!(asked, 4);
+        assert_eq!(s.views().len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_command_that_does_not_end_is_given_up_on() {
+        let mut cmd = Command::new("cmd");
+        // The grandchild keeps the pipes open after the child is ended.
+        cmd.args(["/C", "ping -n 15 127.0.0.1"]);
+        let t0 = Instant::now();
+        let e = output_within(cmd, Duration::from_millis(300)).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "echo out& echo err 1>&2& exit 3"]);
+        let o = output_within(cmd, Duration::from_secs(60)).unwrap();
+        assert_eq!(o.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&o.stdout).starts_with("out"));
+        assert!(String::from_utf8_lossy(&o.stderr).starts_with("err"));
+    }
+
+    #[test]
+    fn a_root_that_is_no_prefix_is_no_root_whatever_the_letters() {
+        assert_eq!(
+            strip_root("C:\\Repo", "c:\\repo\\src\\a.rs").as_deref(),
+            Some("src\\a.rs")
+        );
+        assert_eq!(strip_root("C:\\repo", "C:\\repository\\a.rs"), None);
+        assert_eq!(strip_root("C:\\repo", "C:\\repo"), None);
+        // The cut falls inside an "ä".
+        assert_eq!(strip_root("C:\\repo", "E:\\tyäää\\a.rs"), None);
+    }
 
     #[test]
     fn the_denylist_matches_names_not_paths() {

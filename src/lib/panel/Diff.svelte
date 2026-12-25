@@ -70,14 +70,19 @@
   const useWorktree = $derived(wantWorktree && worktree !== null && worktree.session_id === selection.session);
   /** The views on show: the edits, or the uncommitted changes in their place. */
   const shown = $derived<DiffView[]>(useWorktree && worktree ? worktree.views : edits);
+  /** The session whose changes are being read: a slow read is not asked for again. */
+  let reading: string | null = null;
   async function loadWorktree() {
     const id = selection.session;
-    if (id === null) return;
+    if (id === null || reading === id) return;
+    reading = id;
     try {
       const w = await invoke<WorktreeTab>("panel_worktree", { sessionId: id });
       if (selection.session === id) worktree = w;
     } catch {
       worktree = null;
+    } finally {
+      if (reading === id) reading = null;
     }
   }
   $effect(() => {
@@ -477,11 +482,11 @@
     void refresh();
     void loadExplain();
     const tick = setInterval(() => (now = Date.now()), 5000);
-    let unlisten: (() => void) | undefined;
-    void listen("diff:update", () => void onUpdate()).then((u) => (unlisten = u));
+    // The tab may be left before the listener is in place: it is taken down then too.
+    const listening = listen("diff:update", () => void onUpdate());
     return () => {
       clearInterval(tick);
-      unlisten?.();
+      void listening.then((u) => u());
     };
   });
 </script>

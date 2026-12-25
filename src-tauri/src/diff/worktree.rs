@@ -9,13 +9,14 @@
 //! none: these are the project's changes, not the latest edit's.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use super::events::ChangeEvent;
-use super::{diff_for_with, git, DiffState, DiffView};
+use super::{diff_for_with, git, DiffState, DiffStatus, DiffView};
 
 /// At most this many files are diffed and listed, the newest first; the rest are
 /// counted. A working tree with hundreds of changes is a merge or a generated folder,
@@ -45,13 +46,17 @@ pub fn changed_paths(porcelain: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut fields = porcelain.split('\0').filter(|f| !f.is_empty());
     while let Some(entry) = fields.next() {
-        if entry.len() < 4 {
+        // Two status letters, a space, the path. Cut with `get`: a slice inside a letter
+        // such as "ä" would end the app.
+        let (Some(xy), Some(path)) = (entry.get(..3), entry.get(3..)) else {
+            continue;
+        };
+        if path.is_empty() {
             continue;
         }
-        let (xy, path) = entry.split_at(3);
-        let x = xy.as_bytes()[0];
-        // A rename or a copy is followed by the old name, which is not listed.
-        if x == b'R' || x == b'C' {
+        // A rename or a copy, staged or (after `git add -N`) in the working tree, is
+        // followed by the old name, which is not listed.
+        if xy.bytes().take(2).any(|c| c == b'R' || c == b'C') {
             fields.next();
         }
         if xy.starts_with("!!") {
@@ -62,17 +67,56 @@ pub fn changed_paths(porcelain: &str) -> Vec<String> {
     out
 }
 
-fn mtime_ms(path: &Path) -> u64 {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
+/// When a file was last written (epoch ms) and its size; zeros when it is gone.
+fn written(path: &Path) -> (u64, u64) {
+    let Ok(m) = std::fs::metadata(path) else {
+        return (0, 0);
+    };
+    let at = m
+        .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .unwrap_or(0);
+    (at, m.len())
 }
 
+/// Everything the views are made from: the same print, the same views.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Print {
+    root: PathBuf,
+    head: String,
+    status: String,
+    files: Vec<(PathBuf, (u64, u64))>,
+    denylist: Vec<String>,
+}
+
+/// One session's last answer and what it was read from. The page asks every ten
+/// seconds for as long as it is open, and forty files are two hundred git processes:
+/// with nothing changed the last answer stands.
+pub struct Kept {
+    print: Print,
+    tab: WorktreeTab,
+}
+
+/// Sessions whose last answer is kept: the drawer's and the diff window's, and the ones
+/// just left.
+const KEPT_MAX: usize = 4;
+
 /// The uncommitted changes of the repository `cwd` is in, as views of `session_id`.
+#[cfg(test)]
 pub fn worktree_views(cwd: &Path, session_id: &str, denylist: &[String]) -> WorktreeTab {
+    read(cwd, session_id, denylist, None).0
+}
+
+/// The uncommitted changes, with `kept` the last answer for this session: given back as
+/// it is (and no new print) when nothing it was read from has changed.
+fn read(
+    cwd: &Path,
+    session_id: &str,
+    denylist: &[String],
+    kept: Option<&Kept>,
+) -> (WorktreeTab, Option<Print>) {
     let mut tab = WorktreeTab {
         session_id: session_id.to_string(),
         cwd: Some(cwd.display().to_string()),
@@ -83,7 +127,7 @@ pub fn worktree_views(cwd: &Path, session_id: &str, denylist: &[String]) -> Work
     };
     if !cwd.is_dir() {
         tab.reason = Some("the session's working folder no longer exists".into());
-        return tab;
+        return (tab, None);
     }
     let root = match git(cwd, &["rev-parse", "--show-toplevel"]) {
         Ok(o) if o.status.success() => {
@@ -91,11 +135,11 @@ pub fn worktree_views(cwd: &Path, session_id: &str, denylist: &[String]) -> Work
         }
         Ok(_) => {
             tab.reason = Some("the session's working folder is not in a git repository".into());
-            return tab;
+            return (tab, None);
         }
         Err(e) => {
             tab.reason = Some(format!("git could not be run: {e}"));
-            return tab;
+            return (tab, None);
         }
     };
     tab.root = Some(root.display().to_string());
@@ -106,26 +150,39 @@ pub fn worktree_views(cwd: &Path, session_id: &str, denylist: &[String]) -> Work
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
         Ok(o) => {
             tab.reason = Some(String::from_utf8_lossy(&o.stderr).trim().to_string());
-            return tab;
+            return (tab, None);
         }
         Err(e) => {
             tab.reason = Some(format!("git could not be run: {e}"));
-            return tab;
+            return (tab, None);
         }
     };
-    let mut files: Vec<(PathBuf, u64)> = changed_paths(&status)
+    let mut files: Vec<(PathBuf, (u64, u64))> = changed_paths(&status)
         .into_iter()
         .map(|rel| {
             let p = root.join(rel.replace('/', "\\"));
-            let m = mtime_ms(&p);
-            (p, m)
+            let w = written(&p);
+            (p, w)
         })
         .collect();
-    files.sort_by_key(|(_, m)| std::cmp::Reverse(*m));
-    tab.more = files.len().saturating_sub(MAX_FILES);
-    for (path, m) in files.into_iter().take(MAX_FILES) {
+    files.sort_by_key(|(_, (at, _))| std::cmp::Reverse(*at));
+    let head = git(&root, &["rev-parse", "--verify", "-q", "HEAD"])
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let print = Print {
+        root,
+        head,
+        status,
+        files,
+        denylist: denylist.to_vec(),
+    };
+    if let Some(k) = kept.filter(|k| k.print == print && k.tab.cwd == tab.cwd) {
+        return (k.tab.clone(), None);
+    }
+    tab.more = print.files.len().saturating_sub(MAX_FILES);
+    for (path, (m, _)) in print.files.iter().take(MAX_FILES) {
         let ev = ChangeEvent {
-            ts: m,
+            ts: *m,
             session_id: Some(session_id.to_string()),
             transcript_path: None,
             cwd: Some(cwd.display().to_string()),
@@ -138,7 +195,10 @@ pub fn worktree_views(cwd: &Path, session_id: &str, denylist: &[String]) -> Work
         view.fresh_from_previous = false;
         tab.views.push(view);
     }
-    tab
+    // An answer git failed to give is asked for again, never kept.
+    let whole = tab.views.iter().all(|v| v.status != DiffStatus::GitFailed);
+    let print = (whole && !print.head.is_empty()).then_some(print);
+    (tab, print)
 }
 
 /// The working folder of a session: the live table's, else its transcript's.
@@ -156,7 +216,31 @@ pub async fn panel_worktree(app: AppHandle, session_id: String) -> WorktreeTab {
     tauri::async_runtime::spawn_blocking(move || {
         let denylist = app.state::<crate::config::Store>().get().diff.denylist;
         let tab = match cwd_of(&app, &session_id) {
-            Some(cwd) => worktree_views(Path::new(&cwd), &session_id, &denylist),
+            Some(cwd) => {
+                let state = app.state::<DiffState>();
+                // Copied out: git runs below, and no lock is held across it.
+                let kept = state
+                    .worktree_kept
+                    .lock()
+                    .iter()
+                    .find(|k| k.tab.session_id == session_id)
+                    .cloned();
+                let (tab, print) =
+                    read(Path::new(&cwd), &session_id, &denylist, kept.as_deref());
+                if let Some(print) = print {
+                    let mut all = state.worktree_kept.lock();
+                    all.retain(|k| k.tab.session_id != session_id);
+                    all.insert(
+                        0,
+                        Arc::new(Kept {
+                            print,
+                            tab: tab.clone(),
+                        }),
+                    );
+                    all.truncate(KEPT_MAX);
+                }
+                tab
+            }
             None => WorktreeTab {
                 session_id: session_id.clone(),
                 cwd: None,
@@ -197,6 +281,38 @@ mod tests {
             vec!["src/a.rs", "new file.txt", "b2.rs", "gone.rs"]
         );
         assert!(changed_paths("").is_empty());
+        // Renamed in the working tree only: the old name follows here too, and read as
+        // an entry of its own it was cut inside a letter.
+        assert_eq!(
+            changed_paths(" R uusi.txt\0ääkköset.txt\0 M b.rs\0"),
+            vec!["uusi.txt", "b.rs"]
+        );
+        assert!(changed_paths("ääkköset.txt\0").is_empty());
+    }
+
+    #[test]
+    fn nothing_is_diffed_again_until_something_changes() {
+        let Some(d) = repo("worktree-kept") else {
+            return;
+        };
+        fs::write(d.join("a.txt"), "one\ntwo changed\nthree\n").unwrap();
+        let (tab, print) = read(&d, "s-3", &[], None);
+        assert_eq!(tab.views.len(), 1);
+        let kept = Kept {
+            print: print.expect("read for the first time"),
+            tab,
+        };
+        let (again, print) = read(&d, "s-3", &[], Some(&kept));
+        assert!(print.is_none(), "the kept answer stands");
+        assert_eq!(again.views.len(), 1);
+        // The same status letters, another content.
+        fs::write(d.join("a.txt"), "one\ntwo changed again\nthree\n").unwrap();
+        let (after, print) = read(&d, "s-3", &[], Some(&kept));
+        assert!(print.is_some());
+        assert!(after.views[0]
+            .unified
+            .as_deref()
+            .is_some_and(|u| u.contains("changed again")));
     }
 
     #[test]

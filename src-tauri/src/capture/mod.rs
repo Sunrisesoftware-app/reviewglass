@@ -474,8 +474,71 @@ pub struct Engine {
     enabled: Mutex<bool>,
     control: Mutex<Option<CaptureControl<Handler, CaptureError>>>,
     view: Mutex<View>,
+    /// The last start of a capture: when, and why it failed if it did.
+    attempt: Mutex<Attempt>,
     /// When the source rectangle last went to the measurement log (at most 10/s).
     src_logged: Mutex<Instant>,
+}
+
+/// How long the main thread waits for a capture to end. It takes milliseconds; one that
+/// takes longer (a graphics driver that does not answer) ends in its own time, and the
+/// app does not hang with it.
+const STOP_WAIT: Duration = Duration::from_secs(1);
+/// A capture that ended by itself or would not start is started again this often.
+const ATTACH_RETRY: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct Attempt {
+    at: Option<Instant>,
+    failed: Option<String>,
+}
+
+/// What a tick does about the capture.
+#[derive(Debug, PartialEq, Eq)]
+enum Due {
+    /// It runs on the right monitor.
+    No,
+    Now,
+    /// It is broken and was started a moment ago: not again yet.
+    Wait,
+}
+
+/// `broken`: the capture ended by itself (a frame could not be read, the monitor went)
+/// or the last start failed. Without this the glass kept its last picture for good, with
+/// nothing to say so, until it was switched off and on.
+fn attach_due(
+    running: Option<isize>,
+    wanted: isize,
+    broken: bool,
+    since_attempt: Option<Duration>,
+) -> Due {
+    if !broken {
+        if running == Some(wanted) {
+            Due::No
+        } else {
+            Due::Now
+        }
+    } else if since_attempt.is_some_and(|d| d < ATTACH_RETRY) {
+        Due::Wait
+    } else {
+        Due::Now
+    }
+}
+
+/// End a capture, waiting for its thread no longer than `STOP_WAIT`. It publishes
+/// nothing from here on, whether or not its thread has ended.
+fn end_capture(c: CaptureControl<Handler, CaptureError>) {
+    c.halt_handle().store(true, Ordering::Relaxed);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("reviewglass-capture-stop".into())
+        .spawn(move || {
+            let _ = c.stop();
+            let _ = tx.send(());
+        });
+    if spawned.is_ok() && rx.recv_timeout(STOP_WAIT).is_err() {
+        crate::stall::note("capture", format!("stop ms=>{}", STOP_WAIT.as_millis()));
+    }
 }
 
 /// What the glass wants to show: its own size in physical pixels and the zoom.
@@ -505,7 +568,9 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Self {
         Self {
-            enabled: Mutex::new(true),
+            // Off until the glass is shown: a page that is up before `setup` runs asks
+            // for frames, and must not start a capture for a hidden glass.
+            enabled: Mutex::new(false),
             shared: Arc::new(Shared {
                 spare: Mutex::new(Vec::new()),
                 last_rect: Mutex::new(None),
@@ -534,6 +599,7 @@ impl Engine {
                 last_hash: AtomicU64::new(0),
             }),
             control: Mutex::new(None),
+            attempt: Mutex::new(Attempt::default()),
             src_logged: Mutex::new(Instant::now()),
             view: Mutex::new(View {
                 width_px: 640,
@@ -620,6 +686,7 @@ impl Engine {
                 > self.shared.attached_seq.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
     pub fn is_still(&self) -> bool {
         self.shared.still.load(Ordering::Relaxed)
     }
@@ -872,18 +939,46 @@ impl Engine {
             }
         }
 
-        let running = self.shared.monitor.lock().map(|m| m.handle);
-        if running != Some(geom.handle) {
-            self.attach(geom)?;
+        let running = {
+            let mut on = self.shared.monitor.lock();
+            // The same monitor may have moved or changed size (another one unplugged).
+            if let Some(m) = on.as_mut().filter(|m| m.handle == geom.handle) {
+                *m = geom;
+            }
+            on.map(|m| m.handle)
+        };
+        let ended = self
+            .control
+            .lock()
+            .as_ref()
+            .is_some_and(|c| c.is_finished());
+        let (since, failed) = {
+            let a = self.attempt.lock();
+            (a.at.map(|t| t.elapsed()), a.failed.clone())
+        };
+        match attach_due(running, geom.handle, ended || failed.is_some(), since) {
+            Due::No => Ok(()),
+            Due::Now => {
+                if ended {
+                    crate::stall::note("capture", "ended by itself; starting it again");
+                }
+                self.attach(geom)
+            }
+            Due::Wait => Err(CaptureError::Start(
+                failed.unwrap_or_else(|| "it ended; trying again".into()),
+            )),
         }
-        Ok(())
     }
 
     fn attach(&self, geom: MonitorGeom) -> Result<(), CaptureError> {
         let mut control = self.control.lock();
         if let Some(old) = control.take() {
-            let _ = old.stop();
+            end_capture(old);
         }
+        *self.attempt.lock() = Attempt {
+            at: Some(Instant::now()),
+            failed: None,
+        };
         *self.shared.monitor.lock() = Some(geom);
         self.shared.last_hash.store(0, Ordering::Relaxed);
         *self.shared.last_rect.lock() = None;
@@ -902,10 +997,18 @@ impl Engine {
             ColorFormat::Rgba8,
             Arc::clone(&self.shared),
         );
-        let started = Handler::start_free_threaded(settings)
-            .map_err(|e| CaptureError::Start(format!("{e:?}")))?;
-        *control = Some(started);
-        Ok(())
+        match Handler::start_free_threaded(settings) {
+            Ok(started) => {
+                *control = Some(started);
+                Ok(())
+            }
+            Err(e) => {
+                let why = format!("{e:?}");
+                *self.shared.monitor.lock() = None;
+                self.attempt.lock().failed = Some(why.clone());
+                Err(CaptureError::Start(why))
+            }
+        }
     }
 
     /// Take the newest frame if it is newer than `since`; `None` when unchanged.
@@ -936,10 +1039,13 @@ impl Engine {
     }
 
     pub fn stop(&self) {
-        if let Some(c) = self.control.lock().take() {
-            let _ = c.stop();
+        let running = self.control.lock().take();
+        if let Some(c) = running {
+            end_capture(c);
         }
         *self.shared.monitor.lock() = None;
+        // Switched on again, it starts at once.
+        *self.attempt.lock() = Attempt::default();
     }
 }
 
@@ -1051,11 +1157,24 @@ mod tests {
     #[test]
     fn disabled_engine_does_not_tick() {
         let e = Engine::new();
-        assert!(e.is_enabled());
-        e.set_enabled(false);
+        // Off from the start: a page up before `setup` starts no capture.
         assert!(!e.is_enabled());
         // Disabled, tick is a no-op and never reports "no monitor at that position".
         assert!(e.tick().is_ok());
+    }
+
+    #[test]
+    fn a_broken_capture_is_started_again_but_not_at_every_poll() {
+        let ago = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(attach_due(Some(1), 1, false, ago(10)), Due::No);
+        // First start, and another monitor: at once.
+        assert_eq!(attach_due(None, 1, false, None), Due::Now);
+        assert_eq!(attach_due(Some(1), 2, false, ago(10)), Due::Now);
+        // Ended or failed: once now, then only after the wait.
+        assert_eq!(attach_due(Some(1), 1, true, ago(60_000)), Due::Now);
+        assert_eq!(attach_due(Some(1), 1, true, ago(100)), Due::Wait);
+        assert_eq!(attach_due(None, 1, true, ago(100)), Due::Wait);
+        assert_eq!(attach_due(None, 1, true, ago(2_000)), Due::Now);
     }
 
     #[test]
