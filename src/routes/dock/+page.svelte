@@ -7,7 +7,7 @@
   // figure as the panel (adr.rg.007), never a per-session one — and the drawer button.
   // Dragged anywhere, the dock snaps to the nearest corner.
   //
-  // The panel is the dock's drawer, in this same window (adr.rg.020): the ▤ button
+  // The panel is the dock's drawer, in this same window (adr.rg.020): the drawer button
   // unfolds it under the strip (over it, in a bottom corner) at its remembered size,
   // with the tabs — Sessions, Diff, Settings — in the drawer's first row. The Rust
   // side sizes the window; this page lays out whichever way the corner says. The
@@ -21,6 +21,7 @@
   import Diff from "$lib/panel/Diff.svelte";
   import Settings from "$lib/panel/Settings.svelte";
   import type { UsageView } from "$lib/panel/types";
+  import { pct, severity, untilReset } from "$lib/panel/quota";
   import Icon from "$lib/Icon.svelte";
   import { press } from "$lib/press";
   import { follow, followSaw, type FollowSaw, type FollowStatus } from "$lib/panel/selection.svelte";
@@ -169,25 +170,6 @@
     }
     clearTimeout(shotTimer);
     shotTimer = setTimeout(() => (shot.note = null), 10000);
-  }
-
-  function pct(v: number): string {
-    return `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
-  }
-
-  function untilReset(w: { resets_at: number | null }): string | null {
-    if (w.resets_at === null) return null;
-    const ms = w.resets_at * 1000 - now;
-    if (ms <= 0) return null;
-    // Rounded to the minute first: rounded last, 1 h 59.6 min read "1 h 60 min".
-    const total = Math.round(ms / 60_000);
-    const h = Math.floor(total / 60);
-    const m = total % 60;
-    return h > 0 ? `${h} h ${m} min` : `${m} min`;
-  }
-
-  function severity(v: number): "" | "warn" | "bad" {
-    return v >= 90 ? "bad" : v >= 75 ? "warn" : "";
   }
 
   async function refreshUsage() {
@@ -386,7 +368,7 @@
          takes the strip's free width, so a longer figure moves nothing beside it. -->
     <span class="gauge {five ? severity(five.used_percentage) : ''}">
       {#if five}
-        {@const reset = untilReset(five)}
+        {@const reset = untilReset(five, now)}
         <span
           class="cut"
           title={five.stale
