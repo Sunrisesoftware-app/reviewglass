@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="ReviewGlass">
+  <!-- The mark for 16-32 px (tray, title bars, small taskbar): the glass and its two lines only. -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="#1c1c1b"/>
+  <rect x="140" y="292" width="744" height="440" rx="84" fill="#fcfcfb" stroke="#ffc800" stroke-width="96"/>
+  <g fill="#202020">
+    <rect x="256" y="412" width="420" height="76" rx="20"/>
+    <rect x="256" y="536" width="280" height="76" rx="20"/>
+  </g>
+</svg>

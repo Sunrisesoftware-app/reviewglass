@@ -1,4 +1,4 @@
-# ReviewGlass
+# <img src="docs/media/logo/reviewglass-mark.svg" alt="" width="40" align="top"> ReviewGlass
 
 **A magnifier and live diff for Claude Code on Windows.** Five sessions side by side
 leave each pane a few hundred pixels wide, and the app's own zoom does not go far.
