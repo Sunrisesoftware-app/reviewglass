@@ -128,6 +128,9 @@ pub fn run() {
     let config_dir = dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join(&context.config().identifier);
+    let store = config::Store::open(&config_dir);
+    let engine = capture::Engine::new();
+    glass::prime(&engine, &store);
     tauri::Builder::default()
         // Every piece of state is managed on the builder, before any window exists.
         // Tauri creates the windows declared in tauri.conf.json before `setup` runs,
@@ -136,8 +139,8 @@ pub fn run() {
         // `setup` was then missing, and a command reaching it through `app.state()`
         // panicked the app on start (23.9.2026: 5 of 5 warm launches, "state()
         // called before manage() for config::Store").
-        .manage(config::Store::open(&config_dir))
-        .manage(capture::Engine::new())
+        .manage(store)
+        .manage(engine)
         .manage(panel::PanelState::new())
         .manage(diff::DiffState::new())
         .manage(follow_session::FollowSessionState::new())

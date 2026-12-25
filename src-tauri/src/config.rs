@@ -179,6 +179,11 @@ pub enum LoadOutcome {
 pub struct Store {
     path: PathBuf,
     config: Mutex<Config>,
+    /// Whether the file holds the config as it is; held while the file is written.
+    /// Commands on the main thread and background threads both save, through one
+    /// temporary file: two at once could rename a half-written one into place, or leave
+    /// the older snapshot on disk. Taken before `config`, and by `update` alone.
+    saved: Mutex<bool>,
     outcome: LoadOutcome,
 }
 
@@ -186,7 +191,7 @@ impl Store {
     /// Load from `dir/config.json`, creating the directory on first save.
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("config.json");
-        let (config, outcome) = match fs::read(&path) {
+        let (mut config, outcome) = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Config>(&bytes) {
                 Ok(c) => (c, LoadOutcome::Loaded),
                 Err(_) => {
@@ -201,9 +206,14 @@ impl Store {
             // save is asked for.
             Err(_) => (Config::default(), LoadOutcome::ResetCorrupt),
         };
+        // Every start begins with the glass hidden (adr.rg.018), whatever the run before
+        // left in the file. In memory only: a second launch opens the config too, and
+        // must not write beside the copy that runs.
+        config.glass.visible = false;
         Self {
             path,
             config: Mutex::new(config),
+            saved: Mutex::new(false),
             outcome,
         }
     }
@@ -216,14 +226,24 @@ impl Store {
         self.config.lock().clone()
     }
 
-    /// Apply a change and persist it. The write is atomic: temp file plus rename.
+    /// Apply a change and persist it. The write is atomic: temp file plus rename. A
+    /// change that changes nothing (the glass reports its zoom on every layout) writes
+    /// nothing.
     pub fn update(&self, f: impl FnOnce(&mut Config)) -> io::Result<()> {
+        let mut saved = self.saved.lock();
         let snapshot = {
             let mut c = self.config.lock();
+            let before = c.clone();
             f(&mut c);
+            if *saved && *c == before {
+                return Ok(());
+            }
             c.clone()
         };
-        write_atomic(&self.path, &snapshot)
+        *saved = false;
+        write_atomic(&self.path, &snapshot)?;
+        *saved = true;
+        Ok(())
     }
 }
 
@@ -259,6 +279,44 @@ mod tests {
         assert_eq!(s2.outcome(), LoadOutcome::Loaded);
         assert_eq!(s2.get().glass.zoom, 3.0);
         assert!(!d.join("config.json.tmp").exists());
+    }
+
+    /// Two threads saving at once shared one temporary file: a half-written config
+    /// could be renamed into place, and the next start reset every setting.
+    #[test]
+    fn saves_from_several_threads_leave_the_newest_config_whole() {
+        let d = tmpdir("threads");
+        let s = Store::open(&d);
+        std::thread::scope(|t| {
+            for k in 0..4 {
+                let s = &s;
+                t.spawn(move || {
+                    for i in 0..25 {
+                        s.update(|c| {
+                            c.glass.frozen_x += 1;
+                            c.dock.drawer_tab = "x".repeat(k * 400 + i);
+                        })
+                        .unwrap();
+                    }
+                });
+            }
+        });
+        let again = Store::open(&d);
+        assert_eq!(again.outcome(), LoadOutcome::Loaded);
+        assert_eq!(again.get(), s.get());
+        assert_eq!(again.get().glass.frozen_x, 100);
+    }
+
+    #[test]
+    fn a_change_that_changes_nothing_writes_nothing() {
+        let d = tmpdir("same");
+        let s = Store::open(&d);
+        s.update(|c| c.glass.zoom = 3.0).unwrap();
+        fs::remove_file(d.join("config.json")).unwrap();
+        s.update(|c| c.glass.zoom = 3.0).unwrap();
+        assert!(!d.join("config.json").exists());
+        s.update(|c| c.glass.zoom = 2.5).unwrap();
+        assert!(d.join("config.json").exists());
     }
 
     #[test]

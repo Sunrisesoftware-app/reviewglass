@@ -505,7 +505,9 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Self {
         Self {
-            enabled: Mutex::new(true),
+            // Off until the glass is shown: a page that is up before `setup` runs asks
+            // for frames, and must not start a capture for a hidden glass.
+            enabled: Mutex::new(false),
             shared: Arc::new(Shared {
                 spare: Mutex::new(Vec::new()),
                 last_rect: Mutex::new(None),
@@ -620,6 +622,7 @@ impl Engine {
                 > self.shared.attached_seq.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
     pub fn is_still(&self) -> bool {
         self.shared.still.load(Ordering::Relaxed)
     }
@@ -1051,8 +1054,7 @@ mod tests {
     #[test]
     fn disabled_engine_does_not_tick() {
         let e = Engine::new();
-        assert!(e.is_enabled());
-        e.set_enabled(false);
+        // Off from the start: a page up before `setup` starts no capture.
         assert!(!e.is_enabled());
         // Disabled, tick is a no-op and never reports "no monitor at that position".
         assert!(e.tick().is_ok());
