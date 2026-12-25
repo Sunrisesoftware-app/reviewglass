@@ -9,6 +9,7 @@ mod capture;
 mod config;
 mod diff;
 mod diffwin;
+mod display;
 mod dock;
 mod explain;
 mod follow_session;
@@ -220,6 +221,7 @@ pub fn run() {
             glass::prepare_overlays(app.handle());
             glass::restore(app.handle());
             dock::prepare(app.handle());
+            display::install(app.handle());
             if let Err(e) = glass::register_hotkeys(app.handle()) {
                 eprintln!("reviewglass: hotkeys not registered: {e}");
             }

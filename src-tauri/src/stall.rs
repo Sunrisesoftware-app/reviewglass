@@ -25,6 +25,7 @@
 //! - `capture`: the screen capture did not stop in time, or ended by itself and was
 //!   started again;
 //! - `webview`: a page's process failed, and what was done about it (`revive`);
+//! - `display`: the screens changed, and which windows were moved for it;
 //! - `config`: settings in `config.json` of the wrong type, by name, at their defaults;
 //! - `js-*`: the glass page's side, sent over `stall_note`: a frame poll's round trip, a
 //!   timer that fired late (the page was busy), a slow draw, a long task;

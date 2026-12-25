@@ -25,6 +25,7 @@ use tauri::{
 
 use crate::capture::{Engine, Mode};
 use crate::config::Store;
+use crate::display::{self, Area, Screen};
 
 pub const LABEL: &str = "diffwin";
 /// Sent to every window when the diff window opens or closes: the glass lights its
@@ -362,6 +363,30 @@ pub fn follow_glass(app: &AppHandle) {
     put(&w, attached_place(g, work, side, thickness(app, side)));
 }
 
+/// The screens changed (`display`): attached, it follows the glass; free, it is where the
+/// user left it if that can be reached, else brought to the nearest place that can.
+/// Whether it moved.
+pub fn screens_changed(app: &AppHandle, screens: &[Screen]) -> bool {
+    let Some(w) = app.get_webview_window(LABEL) else {
+        return false;
+    };
+    let Ok(before) = w.outer_position() else {
+        return false;
+    };
+    follow_glass(app);
+    let (Ok(at), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+        return false;
+    };
+    let cfg = app.state::<Store>().get().diff_window;
+    let home = cfg.place.filter(|_| cfg.free).map(|p| (p.x, p.y));
+    let now = Area::new((at.x, at.y), (size.width, size.height));
+    let to = display::place_for(now, home, screens);
+    if to != (at.x, at.y) {
+        let _ = w.set_position(PhysicalPosition::new(to.0, to.1));
+    }
+    to != (before.x, before.y)
+}
+
 pub fn is_open(app: &AppHandle) -> bool {
     app.get_webview_window(LABEL).is_some()
 }
@@ -397,7 +422,11 @@ pub async fn toggle(app: AppHandle) -> Result<bool, String> {
                     (a.position.x, a.position.y, a.size.width, a.size.height)
                 })
                 .unwrap_or((0, 0, 1920, 1080));
-            opening_place(cfg.place, crate::frame::neighbour(&app), screen)
+            let p = opening_place(cfg.place, crate::frame::neighbour(&app), screen);
+            // The monitor it was left on may be gone since.
+            let now = Area::new((p.x, p.y), (p.width, p.height));
+            let (x, y) = display::place_for(now, None, &display::screens(&app));
+            Place { x, y, ..p }
         }
     };
     let w = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("diffwin".into()))
