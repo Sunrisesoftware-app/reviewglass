@@ -230,6 +230,7 @@ impl Known {
 #[cfg(windows)]
 pub(crate) mod uia {
     use std::collections::HashMap;
+    use std::time::{Duration, Instant};
 
     use parking_lot::Mutex;
     use windows::core::{Interface, PWSTR};
@@ -668,13 +669,30 @@ pub(crate) mod uia {
         pub claude: bool,
     }
 
+    /// How long an answer about a process id stands. Windows gives an ended process's id
+    /// to a new one: over days of uptime a restarted Claude app could get an id
+    /// remembered as another program's, and no click would lock to it again.
+    const PID_ANSWER_STANDS: Duration = Duration::from_secs(30);
+
+    /// The remembered answer for `pid`, while it stands.
+    pub(super) fn remembered(
+        map: &HashMap<u32, (bool, Instant)>,
+        pid: u32,
+        now: Instant,
+    ) -> Option<bool> {
+        map.get(&pid)
+            .filter(|(_, at)| now.saturating_duration_since(*at) < PID_ANSWER_STANDS)
+            .map(|(claude, _)| *claude)
+    }
+
     /// Whether a process is the desktop app, by its image's file name; remembered per
-    /// process id, so a window check costs one query per process.
+    /// process id for a while, so a window check costs a query per process now and then.
     pub fn is_claude_pid(pid: u32) -> bool {
-        static SEEN: Mutex<Option<HashMap<u32, bool>>> = Mutex::new(None);
+        static SEEN: Mutex<Option<HashMap<u32, (bool, Instant)>>> = Mutex::new(None);
         let mut seen = SEEN.lock();
         let map = seen.get_or_insert_with(HashMap::new);
-        if let Some(&c) = map.get(&pid) {
+        let now = Instant::now();
+        if let Some(c) = remembered(map, pid, now) {
             return c;
         }
         let mut buf = [0u16; 1024];
@@ -700,7 +718,7 @@ pub(crate) mod uia {
         if map.len() > 256 {
             map.clear();
         }
-        map.insert(pid, claude);
+        map.insert(pid, (claude, now));
         claude
     }
 
@@ -880,7 +898,7 @@ pub fn announce(app: &AppHandle, title: String) {
             saw.title,
             saw.session_id
                 .as_deref()
-                .map_or("none", |s| &s[..s.len().min(8)]),
+                .map_or("none".into(), |s| s.chars().take(8).collect::<String>()),
             saw.live
         ),
     );
@@ -1086,6 +1104,20 @@ mod tests {
             "h-full overflow-y-auto overflow-x-hidden [contain:strict] [scrollbar-gutter:stable]"
         ));
         assert!(!is_scroll_area("h-full overflow-y-auto"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_id_is_asked_about_again_after_a_while() {
+        let now = Instant::now();
+        let map = std::collections::HashMap::from([(7u32, (false, now))]);
+        assert_eq!(uia::remembered(&map, 7, now), Some(false));
+        assert_eq!(uia::remembered(&map, 8, now), None);
+        // The id may be another process's by now.
+        assert_eq!(
+            uia::remembered(&map, 7, now + Duration::from_secs(60)),
+            None
+        );
     }
 
     #[test]
