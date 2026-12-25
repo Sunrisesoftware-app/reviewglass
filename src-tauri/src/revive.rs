@@ -21,8 +21,8 @@
 //!
 //! What a page shows after a reload comes from the core, as at its first load: its
 //! state command answers with what is so now (the drawer open, the glass shown, the
-//! mode). Three things reach the pages as events alone (the halo's breathing, the
-//! finder's layout, the see-through); the rider sends them again when `resends` moves.
+//! mode). Two things reach the pages as events alone (the finder's layout, the
+//! see-through); the rider sends them again when `resends` moves.
 //! What only the page knew is put right by `glass::before_reload`, and the last frame is
 //! kept for it by `Engine::recycle`.
 

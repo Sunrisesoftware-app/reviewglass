@@ -14,6 +14,11 @@
 //! with room. A drag that drops it beside the glass attaches it to that side; dropped
 //! further away it is free, and stays where it was put. Only the user's own moves are
 //! stored: the page reports a geometry after a drag or a resize it started.
+//!
+//! Sizes here are in logical pixels and become physical by the scaling of the glass's
+//! screen (or, for a free window, its own), so a diff reads the same at every scaling.
+//! The stored thickness is logical too; the stored `place` is a rectangle on the desktop
+//! and stays physical.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -25,7 +30,7 @@ use tauri::{
 
 use crate::capture::{Engine, Mode};
 use crate::config::Store;
-use crate::display::{self, Area, Screen};
+use crate::display::{self, logical, px, Area, Screen};
 
 pub const LABEL: &str = "diffwin";
 /// Sent to every window when the diff window opens or closes: the glass lights its
@@ -106,7 +111,7 @@ pub struct DiffWindowConfig {
     /// The user dropped it away from the glass: it opens free, at `place`.
     pub free: bool,
     /// The thickness beside the glass (width) and above or below it (height), as the
-    /// user resized it; none: the default.
+    /// user resized it, logical pixels; none: the default.
     pub beside: Option<u32>,
     pub stacked: Option<u32>,
 }
@@ -146,6 +151,22 @@ struct GlassBox {
     foot: i32,
 }
 
+/// Where the glass is: its monitor's work area and scaling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Desk {
+    work: Edges,
+    scale: f64,
+}
+
+impl Desk {
+    fn px(self, logical: u32) -> u32 {
+        px(logical, self.scale)
+    }
+    fn gap(self) -> i32 {
+        self.px(GAP as u32) as i32
+    }
+}
+
 /// The side the window is attached to while open; 0 = free. The window's own events
 /// read it on the main thread; the commands set it.
 static ATTACHED: AtomicU8 = AtomicU8::new(0);
@@ -160,12 +181,13 @@ fn set_attached(app: &AppHandle, side: Option<Side>) {
 }
 
 /// Room for the diff window on `side` of the glass, inside the work area.
-fn room(g: GlassBox, work: Edges, side: Side) -> i32 {
+fn room(g: GlassBox, desk: Desk, side: Side) -> i32 {
+    let (work, gap) = (desk.work, desk.gap());
     match side {
-        Side::Right => work.r - g.body.r - GAP,
-        Side::Left => g.body.l - work.l - GAP,
-        Side::Below => work.b - g.foot - GAP,
-        Side::Above => g.body.t - work.t - GAP,
+        Side::Right => work.r - g.body.r - gap,
+        Side::Left => g.body.l - work.l - gap,
+        Side::Below => work.b - g.foot - gap,
+        Side::Above => g.body.t - work.t - gap,
     }
 }
 
@@ -179,39 +201,42 @@ fn min_thickness(side: Side) -> u32 {
 
 /// Before the user has chosen: the first of right, left, below and above where a diff
 /// reads; with none, the side with the most room.
-fn auto_side(g: GlassBox, work: Edges) -> Side {
+fn auto_side(g: GlassBox, desk: Desk) -> Side {
     const ORDER: [Side; 4] = [Side::Right, Side::Left, Side::Below, Side::Above];
     ORDER
         .into_iter()
-        .find(|&s| room(g, work, s) >= min_thickness(s) as i32)
+        .find(|&s| room(g, desk, s) >= desk.px(min_thickness(s)) as i32)
         .unwrap_or_else(|| {
             ORDER
                 .into_iter()
-                .max_by_key(|&s| room(g, work, s))
+                .max_by_key(|&s| room(g, desk, s))
                 .unwrap_or(Side::Right)
         })
 }
 
-/// The attached window's place on `side`: the glass's edge shared, `thickness` the
-/// other way, narrowed to the room there (never under the minimum), then moved onto the
+/// The attached window's place on `side`: the glass's edge shared, `thickness` (logical)
+/// the other way, narrowed to the room there (never under the minimum), then moved onto the
 /// work area — over the glass if it must — never cut.
-fn attached_place(g: GlassBox, work: Edges, side: Side, thickness: u32) -> Place {
-    let min = min_thickness(side);
-    let room = room(g, work, side).max(0) as u32;
+fn attached_place(g: GlassBox, desk: Desk, side: Side, thickness: u32) -> Place {
+    let (work, gap) = (desk.work, desk.gap());
+    let thickness = desk.px(thickness);
+    let min = desk.px(min_thickness(side));
+    let min_length = desk.px(MIN_LENGTH);
+    let room = room(g, desk, side).max(0) as u32;
     let limit = if side.beside() { work.w() } else { work.h() }.max(min as i32) as u32;
     let thick = thickness.min(room).max(min).min(limit);
     let (x, y, width, height) = if side.beside() {
-        let length = (g.body.h().max(0) as u32).max(MIN_LENGTH);
+        let length = (g.body.h().max(0) as u32).max(min_length);
         let x = match side {
-            Side::Right => g.body.r + GAP,
-            _ => g.body.l - GAP - thick as i32,
+            Side::Right => g.body.r + gap,
+            _ => g.body.l - gap - thick as i32,
         };
         (x, g.body.t, thick, length)
     } else {
-        let length = (g.body.w().max(0) as u32).max(MIN_LENGTH);
+        let length = (g.body.w().max(0) as u32).max(min_length);
         let y = match side {
-            Side::Below => g.foot + GAP,
-            _ => g.body.t - GAP - thick as i32,
+            Side::Below => g.foot + gap,
+            _ => g.body.t - gap - thick as i32,
         };
         (g.body.l, y, length, thick)
     };
@@ -228,7 +253,8 @@ fn attached_place(g: GlassBox, work: Edges, side: Side, thickness: u32) -> Place
 /// Which side a window dropped at `d` attaches to: the side its centre lies towards,
 /// if its near edge is within the snap distance of the glass's (or over it); none when
 /// it was dropped away from the glass.
-fn side_of_drop(g: GlassBox, d: Edges) -> Option<Side> {
+fn side_of_drop(g: GlassBox, d: Edges, scale: f64) -> Option<Side> {
+    let snap = px(SNAP as u32, scale) as i32;
     let (gcx, gcy) = ((g.body.l + g.body.r) / 2, (g.body.t + g.foot) / 2);
     let (dcx, dcy) = ((d.l + d.r) / 2, (d.t + d.b) / 2);
     // Normalised by the two half-sizes, so a wide glass does not favour above/below.
@@ -247,11 +273,11 @@ fn side_of_drop(g: GlassBox, d: Edges) -> Option<Side> {
     };
     // Apart along the other axis too: a window far above-right is not beside the glass.
     let apart = if side.beside() {
-        d.b < g.body.t - SNAP || d.t > g.foot + SNAP
+        d.b < g.body.t - snap || d.t > g.foot + snap
     } else {
-        d.r < g.body.l - SNAP || d.l > g.body.r + SNAP
+        d.r < g.body.l - snap || d.l > g.body.r + snap
     };
-    (gap <= SNAP && !apart).then_some(side)
+    (gap <= snap && !apart).then_some(side)
 }
 
 /// Where a free window opens: the user's place; else over the neighbour at its size
@@ -261,11 +287,13 @@ fn opening_place(
     remembered: Option<Place>,
     neighbour: Option<(i32, i32, i32, i32)>,
     screen: (i32, i32, u32, u32),
+    scale: f64,
 ) -> Place {
+    let (min_w, min_h) = (px(MIN_W, scale), px(MIN_H, scale));
     if let Some(p) = remembered {
         return Place {
-            width: p.width.max(MIN_W),
-            height: p.height.max(MIN_H),
+            width: p.width.max(min_w),
+            height: p.height.max(min_h),
             ..p
         };
     }
@@ -273,12 +301,12 @@ fn opening_place(
         return Place {
             x: l,
             y: t,
-            width: ((r - l).max(0) as u32).max(MIN_W),
-            height: ((b - t).max(0) as u32).max(MIN_H),
+            width: ((r - l).max(0) as u32).max(min_w),
+            height: ((b - t).max(0) as u32).max(min_h),
         };
     }
     let (sx, sy, sw, sh) = screen;
-    let (w, h) = (DEFAULT_W.min(sw), DEFAULT_H.min(sh));
+    let (w, h) = (px(DEFAULT_W, scale).min(sw), px(DEFAULT_H, scale).min(sh));
     Place {
         x: sx + (sw.saturating_sub(w) / 2) as i32,
         y: sy + (sh.saturating_sub(h) / 2) as i32,
@@ -287,9 +315,9 @@ fn opening_place(
     }
 }
 
-/// The glass's box and its monitor's work area, when the diff window can attach to it:
+/// The glass's box and its monitor, when the diff window can attach to it:
 /// the glass is shown and not the Lens (which rides the cursor).
-fn glass_box(app: &AppHandle) -> Option<(GlassBox, Edges)> {
+fn glass_box(app: &AppHandle) -> Option<(GlassBox, Desk)> {
     if app.state::<Engine>().mode() == Mode::Lens {
         return None;
     }
@@ -324,10 +352,14 @@ fn glass_box(app: &AppHandle) -> Option<(GlassBox, Edges)> {
             },
             foot,
         },
-        work,
+        Desk {
+            work,
+            scale: m.scale_factor(),
+        },
     ))
 }
 
+/// The user's thickness on `side`, logical pixels.
 fn thickness(app: &AppHandle, side: Side) -> u32 {
     let cfg = app.state::<Store>().get().diff_window;
     if side.beside() {
@@ -345,6 +377,10 @@ fn put(w: &WebviewWindow, p: Place) {
     }
     if w.outer_position().ok() != Some(pos) {
         let _ = w.set_position(pos);
+        // A screen with another scaling resizes the window as it arrives there.
+        if w.outer_size().ok() != Some(size) {
+            let _ = w.set_size(size);
+        }
     }
 }
 
@@ -357,10 +393,10 @@ pub fn follow_glass(app: &AppHandle) {
     let Some(w) = app.get_webview_window(LABEL) else {
         return;
     };
-    let Some((g, work)) = glass_box(app) else {
+    let Some((g, desk)) = glass_box(app) else {
         return;
     };
-    put(&w, attached_place(g, work, side, thickness(app, side)));
+    put(&w, attached_place(g, desk, side, thickness(app, side)));
 }
 
 /// The screens changed (`display`): attached, it follows the glass; free, it is where the
@@ -405,9 +441,9 @@ pub async fn toggle(app: AppHandle) -> Result<bool, String> {
     let attach = if cfg.free {
         None
     } else {
-        glass_box(&app).map(|(g, work)| {
-            let side = cfg.side.unwrap_or_else(|| auto_side(g, work));
-            (side, attached_place(g, work, side, thickness(&app, side)))
+        glass_box(&app).map(|(g, desk)| {
+            let side = cfg.side.unwrap_or_else(|| auto_side(g, desk));
+            (side, attached_place(g, desk, side, thickness(&app, side)))
         })
     };
     let place = match attach {
@@ -422,10 +458,19 @@ pub async fn toggle(app: AppHandle) -> Result<bool, String> {
                     (a.position.x, a.position.y, a.size.width, a.size.height)
                 })
                 .unwrap_or((0, 0, 1920, 1080));
-            let p = opening_place(cfg.place, crate::frame::neighbour(&app), screen);
+            let screens = display::screens(&app);
+            let neighbour = crate::frame::neighbour(&app);
+            // The scaling of the screen it is about to open on.
+            let there = match (cfg.place, neighbour) {
+                (Some(p), _) => Area::new((p.x, p.y), (p.width, p.height)),
+                (None, Some((l, t, r, b))) => Area { l, t, r, b },
+                (None, None) => Area::new((screen.0, screen.1), (screen.2, screen.3)),
+            };
+            let scale = display::scale_at(there, &screens);
+            let p = opening_place(cfg.place, neighbour, screen, scale);
             // The monitor it was left on may be gone since.
             let now = Area::new((p.x, p.y), (p.width, p.height));
-            let (x, y) = display::place_for(now, None, &display::screens(&app));
+            let (x, y) = display::place_for(now, None, &screens);
             Place { x, y, ..p }
         }
     };
@@ -451,6 +496,8 @@ pub async fn toggle(app: AppHandle) -> Result<bool, String> {
     crate::revive::watch(&w);
     let _ = w.set_size(PhysicalSize::new(place.width, place.height));
     let _ = w.set_position(PhysicalPosition::new(place.x, place.y));
+    // Again: a screen with another scaling than the primary one's resized it on arrival.
+    let _ = w.set_size(PhysicalSize::new(place.width, place.height));
     ATTACHED.store(attach.map_or(0, |(s, _)| s.code()), Ordering::Relaxed);
     let _ = w.show();
     let _ = w.set_focus();
@@ -513,7 +560,9 @@ pub async fn diffwin_dropped(app: AppHandle, x: i32, y: i32, width: u32, height:
         width,
         height,
     };
-    let side = glass_box(&app).and_then(|(g, _)| side_of_drop(g, Edges::of(dropped)));
+    let glass = glass_box(&app);
+    let scale = glass.map_or(1.0, |(_, desk)| desk.scale);
+    let side = glass.and_then(|(g, _)| side_of_drop(g, Edges::of(dropped), scale));
     let store = app.state::<Store>();
     match side {
         Some(s) => {
@@ -526,9 +575,9 @@ pub async fn diffwin_dropped(app: AppHandle, x: i32, y: i32, width: u32, height:
                 d.free = false;
                 if was {
                     if s.beside() {
-                        d.beside = Some(width.max(MIN_BESIDE));
+                        d.beside = Some(logical(width, scale).max(MIN_BESIDE));
                     } else {
-                        d.stacked = Some(height.max(MIN_STACKED));
+                        d.stacked = Some(logical(height, scale).max(MIN_STACKED));
                     }
                 }
             });
@@ -556,6 +605,10 @@ mod tests {
         r: 2560,
         b: 1392,
     };
+    const DESK: Desk = Desk {
+        work: WORK,
+        scale: 1.0,
+    };
 
     fn glass(l: i32, t: i32, r: i32, b: i32) -> GlassBox {
         GlassBox {
@@ -566,7 +619,7 @@ mod tests {
 
     #[test]
     fn the_first_opening_lies_over_the_neighbour_at_its_size() {
-        let p = opening_place(None, Some((1112, 175, 1817, 1305)), SCREEN);
+        let p = opening_place(None, Some((1112, 175, 1817, 1305)), SCREEN, 1.0);
         assert_eq!(
             p,
             Place {
@@ -577,7 +630,7 @@ mod tests {
             }
         );
         // A narrow neighbour is widened to where a diff reads.
-        let p = opening_place(None, Some((0, 0, 300, 200)), SCREEN);
+        let p = opening_place(None, Some((0, 0, 300, 200)), SCREEN, 1.0);
         assert_eq!((p.width, p.height), (MIN_W, MIN_H));
     }
 
@@ -590,10 +643,10 @@ mod tests {
             height: 600,
         };
         assert_eq!(
-            opening_place(Some(mine), Some((1112, 175, 1817, 1305)), SCREEN),
+            opening_place(Some(mine), Some((1112, 175, 1817, 1305)), SCREEN, 1.0),
             mine
         );
-        let p = opening_place(None, None, SCREEN);
+        let p = opening_place(None, None, SCREEN, 1.0);
         assert_eq!(
             p,
             Place {
@@ -608,22 +661,22 @@ mod tests {
     #[test]
     fn the_first_side_with_room_is_right_then_left_then_below_then_above() {
         // A glass in the left half: room on the right.
-        assert_eq!(auto_side(glass(100, 100, 1000, 1000), WORK), Side::Right);
+        assert_eq!(auto_side(glass(100, 100, 1000, 1000), DESK), Side::Right);
         // Against the right edge: the left.
-        assert_eq!(auto_side(glass(1700, 100, 2560, 1000), WORK), Side::Left);
+        assert_eq!(auto_side(glass(1700, 100, 2560, 1000), DESK), Side::Left);
         // The whole width, high up: below.
-        assert_eq!(auto_side(glass(0, 0, 2560, 700), WORK), Side::Below);
+        assert_eq!(auto_side(glass(0, 0, 2560, 700), DESK), Side::Below);
         // The whole width, low down: above.
-        assert_eq!(auto_side(glass(0, 700, 2560, 1360), WORK), Side::Above);
+        assert_eq!(auto_side(glass(0, 700, 2560, 1360), DESK), Side::Above);
         // Nowhere a diff reads (240 px needed above or below; this glass leaves 200
         // above and 156 below): the side with the most room.
-        assert_eq!(auto_side(glass(0, 206, 2560, 1200), WORK), Side::Above);
+        assert_eq!(auto_side(glass(0, 206, 2560, 1200), DESK), Side::Above);
     }
 
     #[test]
     fn attached_beside_it_shares_the_glass_top_and_height() {
         let g = glass(100, 120, 1000, 1020);
-        let p = attached_place(g, WORK, Side::Right, 640);
+        let p = attached_place(g, DESK, Side::Right, 640);
         assert_eq!(
             p,
             Place {
@@ -633,7 +686,7 @@ mod tests {
                 height: 900
             }
         );
-        let p = attached_place(glass(1400, 120, 2300, 1020), WORK, Side::Left, 640);
+        let p = attached_place(glass(1400, 120, 2300, 1020), DESK, Side::Left, 640);
         assert_eq!(
             (p.x, p.y, p.width, p.height),
             (1400 - GAP - 640, 120, 640, 900)
@@ -643,7 +696,7 @@ mod tests {
     #[test]
     fn attached_below_it_clears_the_tab_and_shares_the_width() {
         let g = glass(300, 100, 1500, 700);
-        let p = attached_place(g, WORK, Side::Below, 360);
+        let p = attached_place(g, DESK, Side::Below, 360);
         assert_eq!(
             p,
             Place {
@@ -653,7 +706,7 @@ mod tests {
                 height: 360
             }
         );
-        let p = attached_place(glass(300, 600, 1500, 1200), WORK, Side::Above, 360);
+        let p = attached_place(glass(300, 600, 1500, 1200), DESK, Side::Above, 360);
         assert_eq!(
             (p.x, p.y, p.width, p.height),
             (300, 600 - GAP - 360, 1200, 360)
@@ -663,16 +716,49 @@ mod tests {
     #[test]
     fn short_of_room_it_narrows_to_the_minimum_then_moves_onto_the_screen() {
         // 600 px of room on the right: the 640 asked narrows to the room.
-        let p = attached_place(glass(100, 0, 1954, 900), WORK, Side::Right, 640);
+        let p = attached_place(glass(100, 0, 1954, 900), DESK, Side::Right, 640);
         assert_eq!(p.width, 600);
         assert_eq!(p.x, 1954 + GAP);
         // 100 px of room: the minimum, moved left over the glass to stay on screen.
-        let p = attached_place(glass(100, 0, 2454, 900), WORK, Side::Right, 640);
+        let p = attached_place(glass(100, 0, 2454, 900), DESK, Side::Right, 640);
         assert_eq!(p.width, MIN_BESIDE);
         assert_eq!(p.x, 2560 - MIN_BESIDE as i32);
         // A short glass does not make a short diff.
-        let p = attached_place(glass(100, 100, 900, 200), WORK, Side::Right, 640);
+        let p = attached_place(glass(100, 100, 900, 200), DESK, Side::Right, 640);
         assert_eq!(p.height, MIN_LENGTH);
+    }
+
+    #[test]
+    fn sizes_grow_with_the_scaling() {
+        let g = glass(100, 120, 700, 1020);
+        for (scale, width, gap) in [
+            (1.0, 640, 6),
+            (1.25, 800, 8),
+            (1.5, 960, 9),
+            (2.0, 1280, 12),
+        ] {
+            let desk = Desk { work: WORK, scale };
+            let p = attached_place(g, desk, Side::Right, DEFAULT_BESIDE);
+            assert_eq!((p.x, p.width, p.height), (700 + gap, width, 900), "{scale}");
+            // Resized and stored, it comes back at the size it was left at.
+            assert_eq!(logical(p.width, scale), DEFAULT_BESIDE);
+            let free = opening_place(None, None, SCREEN, scale);
+            assert_eq!(
+                (free.width, free.height),
+                (px(900, scale), px(700, scale).min(1392))
+            );
+        }
+        // Short of room, the least a diff reads in is larger too.
+        let desk = Desk {
+            work: WORK,
+            scale: 2.0,
+        };
+        let p = attached_place(glass(100, 0, 2454, 900), desk, Side::Right, 640);
+        assert_eq!((p.width, p.x), (840, 2560 - 840));
+        assert_eq!(
+            attached_place(glass(100, 100, 900, 200), desk, Side::Right, 640).height,
+            480
+        );
     }
 
     #[test]
@@ -685,7 +771,7 @@ mod tests {
             r: 2100,
             b: 900,
         };
-        assert_eq!(side_of_drop(g, d), Some(Side::Right));
+        assert_eq!(side_of_drop(g, d, 1.0), Some(Side::Right));
         // Overlapping its left edge: left.
         let d = Edges {
             l: 100,
@@ -693,7 +779,7 @@ mod tests {
             r: 560,
             b: 900,
         };
-        assert_eq!(side_of_drop(g, d), Some(Side::Left));
+        assert_eq!(side_of_drop(g, d, 1.0), Some(Side::Left));
         // Under it: below (measured from the tab's foot).
         let d = Edges {
             l: 600,
@@ -701,7 +787,7 @@ mod tests {
             r: 1400,
             b: 1380,
         };
-        assert_eq!(side_of_drop(g, d), Some(Side::Below));
+        assert_eq!(side_of_drop(g, d, 1.0), Some(Side::Below));
         // Far to the right: free.
         let d = Edges {
             l: 1800,
@@ -709,7 +795,7 @@ mod tests {
             r: 2400,
             b: 900,
         };
-        assert_eq!(side_of_drop(g, d), None);
+        assert_eq!(side_of_drop(g, d, 1.0), None);
         // Right of it but entirely above its top: free.
         let d = Edges {
             l: 1510,
@@ -717,7 +803,7 @@ mod tests {
             r: 2100,
             b: 100,
         };
-        assert_eq!(side_of_drop(g, d), None);
+        assert_eq!(side_of_drop(g, d, 1.0), None);
     }
 
     #[test]

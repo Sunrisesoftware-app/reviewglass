@@ -23,7 +23,7 @@
 //! settling (`changing`), and a place this module chose is known as such afterwards.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
@@ -85,6 +85,25 @@ pub struct Screen {
     /// Less the taskbar.
     pub work: Area,
     pub scale: f64,
+}
+
+/// A length in logical pixels on a screen of `scale`, in physical ones. At 100 % the
+/// same number.
+pub fn px(logical: u32, scale: f64) -> u32 {
+    (logical as f64 * scale).round() as u32
+}
+
+/// The other way: what a physical length on a screen of `scale` is in logical pixels.
+pub fn logical(physical: u32, scale: f64) -> u32 {
+    (physical as f64 / scale).round() as u32
+}
+
+/// The scale of the screen a window is on, or the nearest to it.
+pub fn scale_at(w: Area, screens: &[Screen]) -> f64 {
+    screens
+        .iter()
+        .min_by_key(|s| w.distance(s.bounds))
+        .map_or(1.0, |s| s.scale)
 }
 
 /// Enough of the window is on some work area to be seen and taken hold of.
@@ -422,6 +441,22 @@ mod tests {
     fn a_small_window_must_be_whole_to_count_as_reachable() {
         let small = Area::new((1900, 100), (60, 60));
         assert_eq!(place_for(small, None, &[laptop()]), (1860, 100));
+    }
+
+    #[test]
+    fn a_length_grows_with_the_scaling_and_comes_back() {
+        let at = |scale| px(470, scale);
+        assert_eq!((at(1.0), at(1.25), at(1.5), at(2.0)), (470, 588, 705, 940));
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for l in [44, 300, 470, 641, 1303] {
+                assert_eq!(logical(px(l, scale), scale), l, "{l} at {scale}");
+            }
+        }
+        let mut dense = external();
+        dense.scale = 1.5;
+        assert_eq!(scale_at(window(100, 100), &[laptop(), dense]), 1.0);
+        assert_eq!(scale_at(window(2500, 100), &[laptop(), dense]), 1.5);
+        assert_eq!(scale_at(window(0, 0), &[]), 1.0);
     }
 
     #[test]

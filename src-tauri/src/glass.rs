@@ -488,7 +488,6 @@ pub fn spawn_lens_rider(app: AppHandle) {
                 if resends != resent {
                     resent = resends;
                     finder_layout = None;
-                    let _ = app.emit_to(HALO_LABEL, HALO_SHOWN_EVENT, halo_shown);
                     let _ = app.emit_to(GLASS_LABEL, THROUGH_EVENT, through);
                 }
                 // Reaching for the dock is not reading: while the cursor is over it,
