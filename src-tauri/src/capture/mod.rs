@@ -1006,7 +1006,9 @@ impl Engine {
     /// A no-op while disabled. The capture itself starts on a thread of its own (`Slot`);
     /// a failure is the answer of a later tick.
     pub fn tick(&self) -> Result<(), CaptureError> {
-        if !self.is_enabled() {
+        // On its way out the app has stopped the capture for good: a poll still in the
+        // queue must not start another, with nobody left to end it before the exit.
+        if !self.is_enabled() || crate::shutting_down() {
             return Ok(());
         }
         let v = *self.view.lock();
