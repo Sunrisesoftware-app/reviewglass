@@ -495,6 +495,26 @@ mod tests {
         assert_eq!(read_facts(&p).unwrap().surface, Surface::Cli);
     }
 
+    /// `claude -p`: hooks run, no status line does. The row stands on what the
+    /// transcript says - a surface with a name, a folder - and claims nothing else.
+    #[test]
+    fn a_print_mode_transcript_is_named_and_claims_no_figures() {
+        let p = write(
+            "p-1.jsonl",
+            &[
+                r#"{"type":"user","sessionId":"p-1","entrypoint":"sdk-cli","cwd":"E:\\p","version":"2.1.268"}"#,
+                r#"{"type":"assistant","sessionId":"p-1","entrypoint":"sdk-cli"}"#,
+            ],
+        );
+        let s = read_facts(&p).unwrap().into_snapshot();
+        assert_eq!(s.surface, Surface::Print);
+        assert_eq!(serde_json::to_value(s.surface).unwrap(), "print");
+        assert_eq!(s.cwd.as_deref(), Some("E:\\p"), "the row's label");
+        assert!(s.session_name.is_none() && s.model_name.is_none());
+        assert!(s.cost_usd.is_none() && s.context_used_pct.is_none());
+        assert!(s.rate_limits.is_none());
+    }
+
     #[test]
     fn a_half_written_last_line_is_skipped_not_fatal() {
         // The common case for a file being appended to while we read it.

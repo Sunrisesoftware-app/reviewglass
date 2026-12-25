@@ -3,7 +3,8 @@
 // Everything optional here is optional in earnest: `null` means the figure does not
 // exist, and the panel must hide its element rather than render a zero.
 
-export type Surface = "desktop" | "cli" | "unknown";
+/** "print" is `claude -p`: its hooks run, its status line does not. */
+export type Surface = "desktop" | "cli" | "print" | "unknown";
 export type Origin = "status-line" | "transcript" | "both";
 export type AttributionBasis = "cost" | "tokens" | "none";
 

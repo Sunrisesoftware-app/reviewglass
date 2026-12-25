@@ -40,8 +40,8 @@ that keeps moving. ReviewGlass adds four things the Claude desktop app does not 
    - **Click-lock to a pane**: a click on a Code pane locks the glass to that pane, as
      the app's own UI Automation tree reports it. The glass then reads only that pane,
      at the pane's width times the zoom. The arrow keys step the lock to the
-     neighbouring pane, and a window of another application over the pane pauses the
-     picture.
+     neighbouring pane. A window that comes to the front over the pane's window, another
+     application's or a session popped out of the Claude app, releases the lock.
    - **Lock here**: a button on the glass's bar keeps the glass where you put it, across
      pane changes and restarts, until you press the open lock beside it. The glass then
      only widens or narrows around its centre, so its reading area runs along the

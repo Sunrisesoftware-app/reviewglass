@@ -77,7 +77,6 @@ pub fn install() {
     #[cfg(windows)]
     {
         let n = imp::install();
-        crate::measure::log(|| format!("session end: {n} event target(s) subclassed"));
         if n == 0 {
             eprintln!("reviewglass: session end: tao's event target not found");
         }

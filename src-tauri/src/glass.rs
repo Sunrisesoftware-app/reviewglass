@@ -33,9 +33,6 @@ pub const CENTRE_EVENT: &str = "glass:centre";
 pub const PANE_EVENT: &str = "glass:pane";
 /// The last pane sequence the glass was told about; see `glass_frame`.
 static PANE_TOLD: AtomicU64 = AtomicU64::new(0);
-/// The last view the measurement log recorded (size, zoom bits, derived).
-static VIEW_LOGGED: parking_lot::Mutex<Option<(u32, u32, u32, bool)>> =
-    parking_lot::Mutex::new(None);
 
 #[derive(Clone, Serialize)]
 pub struct GlassState {
@@ -65,13 +62,6 @@ pub struct GlassState {
     /// The global shortcut that switches the glass on and off, as configured — so the
     /// dock can say it. A shortcut nobody was told about is not a feature.
     pub hotkey_toggle: String,
-    /// The Follow measurement recorder (temporary tooling, session 3): recording now,
-    /// the file being written or the last one, when it started (unix seconds) and
-    /// how many lines it has.
-    pub follow_log: bool,
-    pub follow_log_path: Option<String>,
-    pub follow_log_since: Option<u64>,
-    pub follow_log_lines: u64,
     pub config: LoadOutcome,
 }
 
@@ -105,27 +95,8 @@ fn state_of(engine: &Engine, store: &Store) -> GlassState {
         pane_width: engine.pane().map(|p| p.width()),
         build: build_stamp(),
         hotkey_toggle: store.get().hotkeys.toggle_glass.clone(),
-        follow_log: crate::measure::is_on(),
-        follow_log_path: crate::measure::path().map(|p| p.display().to_string()),
-        follow_log_since: crate::measure::since(),
-        follow_log_lines: crate::measure::lines(),
         config: store.outcome(),
     }
-}
-
-/// The header line of the measurement log: the build and the settings that shape Fit.
-fn log_header(cfg: &crate::config::GlassConfig) -> String {
-    format!(
-        "build {}; zoom={} pane_lock={} pane_fit={} glass={}x{} lens={}x{}",
-        build_stamp(),
-        cfg.zoom,
-        cfg.pane_lock as u8,
-        cfg.pane_fit as u8,
-        cfg.width,
-        cfg.height,
-        cfg.lens_width,
-        cfg.lens_height
-    )
 }
 
 /// Exclude the glass from every screen-capture path so it never captures itself.
@@ -844,18 +815,6 @@ pub fn glass_set_view(
     derived: bool,
 ) -> f32 {
     let zoom = engine.set_view(width_px, height_px, zoom);
-    if crate::measure::is_on() {
-        // Reported on every relayout; only a change is worth a line.
-        let now = (width_px, height_px, zoom.to_bits(), derived);
-        if VIEW_LOGGED.lock().replace(now) != Some(now) {
-            crate::measure::log(|| {
-                format!(
-                    "view {width_px}x{height_px} zoom={zoom} derived={}",
-                    derived as u8
-                )
-            });
-        }
-    }
     if !derived {
         let _ = store.update(|c| c.glass.zoom = zoom);
     }
@@ -898,7 +857,6 @@ pub fn glass_set_pane_lock(app: AppHandle, engine: State<Engine>, store: State<S
 /// next pane event.
 #[tauri::command]
 pub fn glass_set_pane_fit(app: AppHandle, engine: State<Engine>, store: State<Store>, fit: bool) {
-    crate::measure::log(|| format!("fit-toggle {}", fit as u8));
     let _ = store.update(|c| c.glass.pane_fit = fit);
     if !fit {
         restore_own_width(&app, &store);
@@ -916,32 +874,6 @@ fn restore_own_width(app: &AppHandle, store: &Store) {
             }
         }
     }
-}
-
-/// Record or stop the Follow measurement log (Settings tab). Recording starts a new
-/// file named by the local time; the answer is the state, with the file's path.
-#[tauri::command]
-pub fn follow_log_set(
-    app: AppHandle,
-    engine: State<Engine>,
-    store: State<Store>,
-    on: bool,
-) -> Result<GlassState, String> {
-    if on {
-        let cfg = store.get().glass;
-        crate::measure::start(&log_header(&cfg))?;
-    } else {
-        crate::measure::stop();
-    }
-    broadcast_state(&app, &engine, &store);
-    Ok(state_of(&engine, &store))
-}
-
-/// A line from the glass page for the measurement log: Fit's decisions and resizes,
-/// stamped with the same clock as the engine's lines.
-#[tauri::command]
-pub fn glass_log(line: String) {
-    crate::measure::log(|| line);
 }
 
 #[tauri::command]
@@ -1091,13 +1023,6 @@ fn frame_for(app: &AppHandle, engine: &Engine, since: u64) -> Result<Vec<u8>, St
     // one event per change, not one per frame.
     let pane_seq = engine.pane_seq();
     if PANE_TOLD.swap(pane_seq, Ordering::Relaxed) != pane_seq {
-        crate::measure::log(|| {
-            let width = engine
-                .pane()
-                .map(|p| p.width().to_string())
-                .unwrap_or_else(|| "none".into());
-            format!("pane-event width={width}")
-        });
         let _ = app.emit_to(
             GLASS_LABEL,
             PANE_EVENT,

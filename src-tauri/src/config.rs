@@ -348,6 +348,29 @@ mod tests {
         assert!(!s.get().glass.pinned);
     }
 
+    /// The Follow recorder's switch was a stored setting for one evening (f701514), and
+    /// the recorder itself is gone: a file that still carries it, of whatever type,
+    /// loads with every other setting intact, and the next save drops it.
+    #[test]
+    fn a_config_that_still_carries_the_follow_recorder_loads() {
+        for old in ["true", "false", r#""on""#, "null"] {
+            let d = tmpdir("follow-log");
+            fs::create_dir_all(&d).unwrap();
+            fs::write(
+                d.join("config.json"),
+                format!(r#"{{"glass":{{"zoom":2.5,"follow_log":{old},"halo":false}}}}"#),
+            )
+            .unwrap();
+            let s = Store::open(&d);
+            assert_eq!(s.outcome(), LoadOutcome::Loaded, "follow_log: {old}");
+            assert_eq!(s.get().glass.zoom, 2.5);
+            assert!(!s.get().glass.halo);
+            s.update(|_| {}).unwrap();
+            let saved = fs::read_to_string(d.join("config.json")).unwrap();
+            assert!(!saved.contains("follow_log"));
+        }
+    }
+
     #[test]
     fn a_glass_locked_here_stays_locked_across_a_restart() {
         let d = tmpdir("pinned");

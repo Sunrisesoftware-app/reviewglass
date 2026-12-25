@@ -424,7 +424,6 @@ pub async fn toggle(app: AppHandle) -> Result<bool, String> {
     ATTACHED.store(attach.map_or(0, |(s, _)| s.code()), Ordering::Relaxed);
     let _ = w.show();
     let _ = w.set_focus();
-    crate::measure::log(|| format!("diffwin open {place:?} attached={:?}", attached()));
     let _ = app.emit(OPEN_EVENT, true);
     Ok(true)
 }
@@ -514,7 +513,6 @@ pub async fn diffwin_dropped(app: AppHandle, x: i32, y: i32, width: u32, height:
             set_attached(&app, None);
         }
     }
-    crate::measure::log(|| format!("diffwin dropped {dropped:?} -> {side:?}"));
 }
 
 #[cfg(test)]
