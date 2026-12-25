@@ -495,6 +495,10 @@ pub(crate) mod uia {
     /// column.
     const CONVERSATION_WALK_MAX: usize = 400;
     const MESSAGES_MAX: usize = 60;
+    /// Children of the scroll area looked at to find the list among them: a few in every
+    /// layout seen. A layout that puts the messages there directly must not cost one
+    /// cross-process read per message at every reread.
+    const AREA_CHILDREN_MAX: usize = 60;
 
     impl Reader {
         /// The conversation's scroll area in a session's page: the widest element whose
@@ -552,7 +556,10 @@ pub(crate) mod uia {
             // SAFETY: tree navigation and read-only properties of elements this thread
             // holds.
             let mut c = unsafe { self.walker.GetFirstChildElement(area) }.ok();
-            while let Some(e) = c.take().filter(|e| !e.as_raw().is_null()) {
+            for _ in 0..AREA_CHILDREN_MAX {
+                let Some(e) = c.take().filter(|e| !e.as_raw().is_null()) else {
+                    break;
+                };
                 if rect_of(&e).is_some_and(|(_, t, _, b)| b - t > ab - at) {
                     list = Some(e);
                     break;
