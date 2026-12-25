@@ -86,6 +86,7 @@
   const SURFACE: Record<string, string> = {
     desktop: "Desktop",
     cli: "CLI",
+    print: "claude -p",
     unknown: "unknown",
   };
 
@@ -265,9 +266,17 @@
         </span>
       {/if}
       {#if usage.sessions.some((s) => s.share_pct === null)}
-        A session with no share has nothing measurable to report yet.
+        A session with no share has no cost to compare: only an interactive terminal
+        session reports one.
       {/if}
     </p>
+    {#if usage.sessions.some((s) => s.surface === "print")}
+      <p class="note">
+        <code>claude -p</code> is a single run that answers and ends. It has no status line,
+        so its model, context and cost are not known and it cannot feed the quota gauge; the
+        files it edits are on the Diff tab.
+      </p>
+    {/if}
   {/if}
 
   {#if usage.unreadable > 0}

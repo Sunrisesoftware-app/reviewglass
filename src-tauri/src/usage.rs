@@ -438,6 +438,31 @@ mod tests {
         assert_eq!(v2.quota.absence, Some(QuotaAbsence::NotReportedYet));
     }
 
+    /// `claude -p` runs in a terminal but has no status line. "Not reported yet" would
+    /// promise a figure that never comes, so alone it is no CLI session at all.
+    #[test]
+    fn a_print_mode_run_is_never_a_gauge_source() {
+        let print = |at| {
+            let mut s = snap("p", at);
+            s.surface = Surface::Print;
+            s.origin = Origin::Transcript;
+            s
+        };
+        let v = UsageModel::new().observe(&reading(vec![print(1000)]));
+        assert_eq!(v.quota.absence, Some(QuotaAbsence::NoCliSession));
+        assert_eq!(v.sessions.len(), 1, "it keeps its row");
+        assert_eq!(v.sessions[0].basis, AttributionBasis::None);
+        assert!(v.sessions[0].share_pct.is_none());
+
+        // Beside a real CLI session it neither feeds the gauge nor takes a share.
+        let mut cli = with_quota(snap("c", 900), 7.0, 9_999);
+        cli.cost_usd = Some(2.0);
+        let v = UsageModel::new().observe(&reading(vec![print(1000), cli]));
+        assert_eq!(v.quota.source_session.as_deref(), Some("c"));
+        assert_eq!(v.sessions[1].share_pct, Some(100.0));
+        assert!(!v.mixed_basis);
+    }
+
     #[test]
     fn one_sample_yields_no_rate() {
         let mut m = UsageModel::new();
