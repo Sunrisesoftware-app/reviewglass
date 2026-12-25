@@ -170,7 +170,7 @@ pub fn read_facts(path: &Path) -> Option<TranscriptFacts> {
 /// every old session's subagent folder keeps the two-second scan cheap.
 const SUBAGENT_LOOKBACK: Duration = Duration::from_secs(12 * 60 * 60);
 
-fn modified_ms(meta: &fs::Metadata) -> Option<u64> {
+pub(super) fn modified_ms(meta: &fs::Metadata) -> Option<u64> {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -197,7 +197,7 @@ fn epoch_ms_before(d: Duration) -> u64 {
         .unwrap_or(0)
 }
 
-/// Every session written within `ttl`, across every project directory.
+/// Every session written within `ttl`, across every project directory under `root`.
 ///
 /// Age is the only liveness signal there is: Claude Code writes no close record, so a
 /// session that stops being written is a session that ended (the same TTL rule the spool
@@ -205,12 +205,9 @@ fn epoch_ms_before(d: Duration) -> u64 {
 /// subagents': while agents work, the parent's own file lies still, and a session that
 /// vanished from the panel whenever it launched agents was the owner's finding of
 /// 27.9.2026.
-pub fn recent(ttl: Duration) -> Vec<TranscriptFacts> {
-    let Some(root) = projects_dir() else {
-        return Vec::new();
-    };
+pub fn recent(root: &Path, ttl: Duration) -> Vec<TranscriptFacts> {
     recent_in(
-        &root,
+        root,
         epoch_ms_before(ttl),
         epoch_ms_before(SUBAGENT_LOOKBACK),
     )

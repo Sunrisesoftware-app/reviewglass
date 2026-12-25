@@ -11,6 +11,10 @@
 //!      sake of a display-only feature.
 //!   3. Be fast. It runs on every assistant message, inside a 300 ms debounce.
 //!
+//! After the line is out and the record stored, it removes the records of sessions that
+//! ended more than a day ago (`spool::SESSION_TTL`): it runs whether or not the app
+//! does, so it keeps its own directory small, as the hook collector does with events.
+//!
 //! It is a binary rather than a shell script on purpose. The spec describes it as a
 //! script, but on Windows Claude Code runs status-line commands through Git Bash when
 //! installed and PowerShell otherwise, and Git Bash eats unquoted backslashes in
@@ -22,7 +26,9 @@
 //! have used, and its output is the line printed. If it fails, prints nothing or takes
 //! longer than `CHAIN_TIMEOUT`, ReviewGlass's own line is printed instead.
 
+use std::fs;
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -63,6 +69,9 @@ fn main() {
     let _ = out.flush();
 
     store(&status);
+    if let Some(dir) = spool::sessions_dir() {
+        prune(&dir, SystemTime::now());
+    }
 }
 
 /// The line the user reads. Deliberately plain: it stands in for whatever they had, so
@@ -130,6 +139,33 @@ fn store(status: &StatusLine) {
     if let Ok(bytes) = serde_json::to_vec(&record) {
         let _ = spool::write_atomic(&dir.join(format!("{id}.json")), &bytes);
     }
+}
+
+/// The most records one run removes. A spool that grew for weeks before the prune
+/// existed is emptied over a few status lines instead of holding one of them up.
+const PRUNE_AT_MOST: usize = 50;
+
+/// Remove the session records last written more than `SESSION_TTL` before `now`, and the
+/// half-written ones of a killed run. Any failure is silent; the next run tries again.
+fn prune(dir: &Path, now: SystemTime) {
+    let (Some(cutoff), Ok(entries)) = (now.checked_sub(spool::SESSION_TTL), fs::read_dir(dir))
+    else {
+        return;
+    };
+    let old =
+        |meta: io::Result<fs::Metadata>| meta.and_then(|m| m.modified()).is_ok_and(|t| t < cutoff);
+    entries
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(spool::is_collector_file))
+        .filter(|e| old(e.metadata()))
+        .take(PRUNE_AT_MOST)
+        .map(|e| e.path())
+        // Asked again just before the delete: its session may have come back and written
+        // a new record since the listing.
+        .filter(|p| old(fs::metadata(p)))
+        .for_each(|p| {
+            let _ = fs::remove_file(p);
+        });
 }
 
 /// The shell Claude Code runs a status line through on Windows: Git Bash when it is
@@ -269,6 +305,99 @@ mod tests {
     fn a_trailing_separator_never_appears() {
         let s = parse(r#"{"cwd":"/home/k/proj/"}"#);
         assert_eq!(render(&s), "proj");
+    }
+
+    fn prune_dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rg-prune-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn aged(dir: &Path, name: &str, now: SystemTime, ago: Duration) {
+        let f = fs::File::create(dir.join(name)).unwrap();
+        f.set_modified(now - ago).unwrap();
+    }
+
+    #[test]
+    fn prune_removes_only_records_of_sessions_long_ended() {
+        let d = prune_dir("old");
+        let now = SystemTime::now();
+        let hour = |h: u64| Duration::from_secs(h * 3600);
+        aged(&d, "ended.json", now, hour(25));
+        aged(&d, "killed.tmp4242", now, hour(25));
+        aged(&d, "yesterday-evening.json", now, hour(23));
+        aged(&d, "running.json", now, hour(0));
+        aged(&d, "writing.tmp4243", now, hour(0));
+        aged(&d, "notes.txt", now, hour(1000));
+        prune(&d, now);
+        let mut left: Vec<String> = fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "notes.txt",
+                "running.json",
+                "writing.tmp4243",
+                "yesterday-evening.json"
+            ]
+        );
+        // A directory that is not there is no fault.
+        prune(&d.join("absent"), now);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_large_backlog_is_pruned_over_several_runs() {
+        let d = prune_dir("backlog");
+        let now = SystemTime::now();
+        for i in 0..PRUNE_AT_MOST + 10 {
+            aged(
+                &d,
+                &format!("{i}.json"),
+                now,
+                Duration::from_secs(48 * 3600),
+            );
+        }
+        prune(&d, now);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 10);
+        prune(&d, now);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// `cargo test --release --bin reviewglass-statusline -- --ignored --nocapture`
+    #[test]
+    #[ignore = "bench: prints timings"]
+    fn what_a_prune_adds_to_a_status_line() {
+        let d = prune_dir("bench");
+        let now = SystemTime::now();
+        for i in 0..500 {
+            aged(
+                &d,
+                &format!("{i}.json"),
+                now,
+                Duration::from_secs(48 * 3600),
+            );
+        }
+        let timed = |what: &str| {
+            let t = Instant::now();
+            prune(&d, now);
+            println!("{what}: {:.2} ms", t.elapsed().as_secs_f64() * 1000.0);
+        };
+        timed("500 old records, first run");
+        for _ in 0..9 {
+            prune(&d, now);
+        }
+        for i in 0..20 {
+            aged(&d, &format!("live-{i}.json"), now, Duration::ZERO);
+        }
+        timed("20 records, nothing to remove");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

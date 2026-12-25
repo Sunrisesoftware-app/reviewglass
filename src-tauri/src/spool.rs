@@ -19,6 +19,25 @@ use std::time::Duration;
 /// hour is short enough that a spool nobody reads stays a handful of files.
 pub const EVENT_TTL: Duration = Duration::from_secs(60 * 60);
 
+/// How long a session record stays in `spool/sessions` after its last write. The app
+/// shows a session for ten minutes after that (`session::LIVE_TTL`), so nothing reads a
+/// record this old; a session that goes on after a longer pause writes its record whole
+/// again on its next status line. The statusLine collector prunes on every run.
+pub const SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether a file name in the spool is one a collector writes: a finished `.json`, or
+/// the `.tmp<pid>` that `write_atomic` leaves when the process is killed before the
+/// rename. A prune touches nothing else.
+pub fn is_collector_file(name: &str) -> bool {
+    match name.rsplit_once('.') {
+        Some((_, "json")) => true,
+        Some((_, ext)) => ext
+            .strip_prefix("tmp")
+            .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())),
+        None => false,
+    }
+}
+
 /// `~/.reviewglass/spool`: under the profile root, beside the collectors' binaries,
 /// and deliberately **not** under AppData.
 ///
@@ -95,6 +114,15 @@ mod tests {
         );
         assert_eq!(safe_file_stem("..").as_deref(), None);
         assert_eq!(safe_file_stem("").as_deref(), None);
+    }
+
+    #[test]
+    fn only_a_collectors_own_files_are_known_as_such() {
+        assert!(is_collector_file("b99e7a1f-b52d.json"));
+        assert!(is_collector_file("b99e7a1f-b52d.tmp4242"));
+        for other in ["notes.txt", "json", "a.tmp", "a.tmpfile", "a.json.bak"] {
+            assert!(!is_collector_file(other), "{other}");
+        }
     }
 
     #[test]
