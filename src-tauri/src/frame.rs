@@ -17,7 +17,9 @@
 //! While locked, the pane's rectangle is read again twice a second (the element is
 //! kept, so a moved or resized window moves the frame), and the windows above the app's
 //! are looked at four times a second: a visible window of another application over the
-//! box holds the glass on its last picture, and the bar says whose it is.
+//! box holds the glass on its last picture, and the bar says whose it is. A session
+//! popped out of the app into a window of its own counts as such a window when it stands
+//! in front of the locked one, though the process is the same (`stands_apart`).
 //!
 //! Ctrl+Alt+arrows (and the arrows while the glass has focus) move the lock to the
 //! neighbouring pane (`step`, adr.rg.027). Neighbours are the pane's siblings in the UI
@@ -50,6 +52,10 @@ const NOTE_FOR: Duration = Duration::from_secs(6);
 /// The first read of a new point can answer with a coarser container than the element
 /// under it (measured 27.9.2026); a second read a moment later is exact.
 const RETRY_AFTER: Duration = Duration::from_millis(40);
+/// The Claude app's other windows are not looked at for this long after a lock: the
+/// click that locks is seen before Windows has brought the clicked window to the front,
+/// and the session window it came from must not release the lock it has just lost.
+const SETTLE: Duration = Duration::from_millis(500);
 
 /// What the glass's bar says about the frame.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -303,10 +309,11 @@ fn run(app: AppHandle) {
                     }
                 }
             }
-            // A window of another application brought to the front over the Claude app -
-            // or the app minimised - ends the reading of the pane (adr.rg.033): the glass
+            // A window of another application, or a session popped out of this one,
+            // brought to the front over the locked pane's window - or that window
+            // minimised - ends the reading of the pane (adr.rg.033): the glass
             // lets go and reads what is in front, and a click on a pane locks again.
-            let front = crate::stall::uia("front", || in_front(l.root, l.claude_pid));
+            let front = crate::stall::uia("front", || in_front(l.root, l.claude_pid, l.settled()));
             if let Some(name) = front {
                 crate::stall::note("released", format!("front={name:?}"));
                 lock = None;
@@ -328,7 +335,7 @@ fn run(app: AppHandle) {
             if cover_at.elapsed() >= COVER_CHECK {
                 cover_at = Instant::now();
                 let by = crate::stall::uia("covering", || {
-                    covering(l.root, l.claude_pid, engine.source())
+                    covering(l.root, l.claude_pid, l.settled(), engine.source())
                 });
                 match (&by, covered_since) {
                     (Some(name), None) => {
@@ -383,6 +390,7 @@ fn lock_to(
         root,
         claude_pid,
         read_at: Instant::now(),
+        locked_at: Instant::now(),
     }
 }
 
@@ -408,6 +416,65 @@ struct Lock {
     root: isize,
     claude_pid: u32,
     read_at: Instant,
+    locked_at: Instant,
+}
+
+#[cfg(windows)]
+impl Lock {
+    fn settled(&self) -> bool {
+        self.locked_at.elapsed() >= SETTLE
+    }
+}
+
+/// What decides whether a window can stand in front of the locked pane.
+#[derive(Clone, Copy, Debug)]
+struct Standing {
+    pid: u32,
+    /// It is the window that holds the locked pane.
+    locked: bool,
+    /// Another window owns it: a dialog, a file picker.
+    owned: bool,
+    /// It has a window's caption style (WS_CAPTION). The app's main window has it though
+    /// it draws its own title bar (measured 25.12.2026: style 0x14c70000, no owner); a
+    /// bare popup - a menu, a tooltip - does not.
+    captioned: bool,
+    /// A tool window: a floating helper, never in the taskbar.
+    tool: bool,
+}
+
+/// Whether `w` is a window of its own beside the one that holds the locked pane - the
+/// only kind that releases the lock or holds the picture (adr.rg.033). Any window of
+/// another application is. Of the Claude app's, only a real second window is - a session
+/// popped out, or the main window in front of one - and only once the lock has settled:
+/// its menus, tooltips and dialogs belong to the pane being read.
+fn stands_apart(w: Standing, own_pid: u32, claude_pid: u32, settled: bool) -> bool {
+    if w.pid == 0 || w.pid == own_pid || w.locked {
+        return false;
+    }
+    w.pid != claude_pid || (settled && w.captioned && !w.owned && !w.tool)
+}
+
+/// What Windows says of `h`, for `stands_apart`.
+#[cfg(windows)]
+fn standing(h: windows::Win32::Foundation::HWND, root: isize) -> Standing {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindow, GetWindowLongW, GetWindowThreadProcessId, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
+        WS_CAPTION, WS_EX_TOOLWINDOW,
+    };
+    // SAFETY: plain window queries on a handle the system returned.
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        Standing {
+            pid,
+            locked: h.0 as isize == root,
+            owned: GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()),
+            captioned: style & WS_CAPTION.0 == WS_CAPTION.0,
+            tool: ex & WS_EX_TOOLWINDOW.0 != 0,
+        }
+    }
 }
 
 /// The primary mouse button is down (the physical right button when the user has
@@ -427,20 +494,20 @@ fn primary_down() -> bool {
     }
 }
 
-/// The window of another application that is in the foreground and overlaps the Claude
-/// app's window `root`, by name; or that window minimised. What ends the reading of a
-/// pane (adr.rg.033, as amended 8.10.2026: the owner's words were "covers Claude", and an
-/// Explorer window over the next pane did not release a lock held on this one).
-/// ReviewGlass's own windows, the Claude app's and the shell's - the taskbar, the
-/// desktop, the start menu - never do: a click on the glass's bar, in another pane or on
-/// the taskbar on the way to another window is not another window coming to the front.
+/// The window that is in the foreground and overlaps the Claude app's window `root`, by
+/// name - another application's, or a second window of the Claude app (a session popped
+/// out) - or `root` minimised. What ends the reading of a pane (adr.rg.033, as amended
+/// 8.10.2026: the owner's words were "covers Claude", and an Explorer window over the
+/// next pane did not release a lock held on this one). ReviewGlass's own windows, `root`
+/// with its menus and dialogs, and the shell's - the taskbar, the desktop, the start
+/// menu - never do: a click on the glass's bar, in another pane or on the taskbar on the
+/// way to another window is not another window coming to the front.
 #[cfg(windows)]
-fn in_front(root: isize, claude_pid: u32) -> Option<String> {
+fn in_front(root: isize, claude_pid: u32, settled: bool) -> Option<String> {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-        GA_ROOT,
+        GetAncestor, GetForegroundWindow, GetWindowRect, IsIconic, GA_ROOT,
     };
     // SAFETY: window queries on handles the system returned, with buffers and sizes
     // valid for each call.
@@ -453,9 +520,7 @@ fn in_front(root: isize, claude_pid: u32) -> Option<String> {
             return None;
         }
         let top = GetAncestor(fg, GA_ROOT);
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(top, Some(&mut pid));
-        if pid == 0 || pid == std::process::id() || pid == claude_pid {
+        if !stands_apart(standing(top, root), std::process::id(), claude_pid, settled) {
             return None;
         }
         let mut cls = [0u16; 64];
@@ -527,24 +592,25 @@ fn window_name(h: windows::Win32::Foundation::HWND) -> String {
 }
 
 /// The first window above `root` in the z-order that covers `src`: visible, not
-/// minimised, not cloaked, not click-through, and of another application than the
-/// Claude app and ReviewGlass. Its title, or its program's name. The app itself
-/// minimised counts as covered.
+/// minimised, not cloaked, not click-through, and one that `stands_apart`: another
+/// application's, or a second window of the Claude app. Its title, or what it is when it
+/// has none. The app itself minimised counts as covered.
 #[cfg(windows)]
-fn covering(root: isize, claude_pid: u32, src: SourceRect) -> Option<String> {
+fn covering(root: isize, claude_pid: u32, settled: bool, src: SourceRect) -> Option<String> {
     use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::Graphics::Dwm::{
         DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, GWL_EXSTYLE, GW_HWNDPREV, WS_EX_TRANSPARENT,
+        GetWindow, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+        GW_HWNDPREV, WS_EX_TRANSPARENT,
     };
 
     let own = std::process::id();
     // SAFETY: window queries on handles the system returned, with buffers and sizes
     // valid for each call.
     unsafe {
+        let locked = root;
         let root = HWND(root as *mut _);
         if IsIconic(root).as_bool() {
             return Some("the app is minimised".into());
@@ -555,8 +621,6 @@ fn covering(root: isize, claude_pid: u32, src: SourceRect) -> Option<String> {
                 break;
             }
             let next = GetWindow(h, GW_HWNDPREV).unwrap_or_default();
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(h, Some(&mut pid));
             let mut cloaked = 0u32;
             let _ = DwmGetWindowAttribute(
                 h,
@@ -569,9 +633,7 @@ fn covering(root: isize, claude_pid: u32, src: SourceRect) -> Option<String> {
                 && !IsIconic(h).as_bool()
                 && cloaked == 0
                 && ex & WS_EX_TRANSPARENT.0 == 0
-                && pid != own
-                && pid != claude_pid
-                && pid != 0;
+                && stands_apart(standing(h, locked), own, claude_pid, settled);
             if candidate {
                 let mut r = RECT::default();
                 let got = DwmGetWindowAttribute(
@@ -631,6 +693,66 @@ mod tests {
         assert!(is_shell_class("Windows.UI.Core.CoreWindow"));
         assert!(!is_shell_class("CabinetWClass")); // File Explorer
         assert!(!is_shell_class("XLMAIN")); // Excel
+    }
+
+    #[test]
+    fn a_popped_out_session_stands_in_front_like_another_application() {
+        const OWN: u32 = 1;
+        const CLAUDE: u32 = 2;
+        let apart = |w, settled| stands_apart(w, OWN, CLAUDE, settled);
+        let popped_out = Standing {
+            pid: CLAUDE,
+            locked: false,
+            owned: false,
+            captioned: true,
+            tool: false,
+        };
+        assert!(apart(popped_out, true));
+        // The click that moved the lock off it is seen before the clicked window is in
+        // front: for a moment it still is, and the fresh lock must survive that.
+        assert!(!apart(popped_out, false));
+
+        // The locked pane's own window, and what belongs to it.
+        let is_not = |w| assert!(!apart(w, true), "{w:?}");
+        is_not(Standing {
+            locked: true,
+            ..popped_out
+        });
+        is_not(Standing {
+            owned: true,
+            ..popped_out
+        });
+        is_not(Standing {
+            captioned: false,
+            ..popped_out
+        });
+        is_not(Standing {
+            tool: true,
+            ..popped_out
+        });
+        // ReviewGlass's own windows, and a window already gone.
+        is_not(Standing {
+            pid: OWN,
+            ..popped_out
+        });
+        is_not(Standing {
+            pid: 0,
+            ..popped_out
+        });
+
+        // Another application's window, whatever its kind and at once: as before.
+        for settled in [true, false] {
+            assert!(apart(
+                Standing {
+                    pid: 3,
+                    locked: false,
+                    owned: true,
+                    captioned: false,
+                    tool: true,
+                },
+                settled
+            ));
+        }
     }
 
     #[test]
@@ -718,7 +840,7 @@ mod tests {
                     w: 264,
                     h: 120,
                 };
-                println!("   covered: {:?}", covering(root.hwnd, root.pid, src));
+                println!("   covered: {:?}", covering(root.hwnd, root.pid, true, src));
             }
         }
     }
