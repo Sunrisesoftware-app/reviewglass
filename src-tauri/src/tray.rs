@@ -19,8 +19,16 @@ const ID_LENS: &str = "toggle-lens";
 const ID_QUIT: &str = "quit";
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let show_glass =
-        MenuItem::with_id(app, ID_GLASS, "Show glass\tCtrl+Alt+G", true, None::<&str>)?;
+    // The shortcuts as configured, so the menu never names one that does nothing. Read
+    // when the app starts: a shortcut changed in Settings is named here after a restart.
+    let hotkeys = app.state::<Store>().get().hotkeys;
+    let show_glass = MenuItem::with_id(
+        app,
+        ID_GLASS,
+        format!("Show the glass\t{}", hotkeys.toggle_glass),
+        true,
+        None::<&str>,
+    )?;
     let show_panel = MenuItem::with_id(
         app,
         ID_PANEL,
@@ -31,7 +39,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let lens = MenuItem::with_id(
         app,
         ID_LENS,
-        "Lens on / off\tCtrl+Alt+L",
+        format!("Lens on or off\t{}", hotkeys.toggle_lens),
         true,
         None::<&str>,
     )?;
