@@ -807,7 +807,6 @@ fn run(app: AppHandle) {
             s.reads += 1;
             s.last_read_ms = Some(ms);
         }
-        crate::measure::log(|| format!("follow-session read {ms:.1} ms {}", found.is_some() as u8));
         let Some((rect, title)) = found else {
             // Not a Code pane, or a header with no session (or Chromium's accessibility
             // tree still waking: the first reads after it is asked for find nothing): the

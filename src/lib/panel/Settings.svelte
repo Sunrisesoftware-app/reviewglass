@@ -17,16 +17,6 @@
   let saving = $state(false);
   let testResult = $state<"idle" | "sent" | "failed">("idle");
   let testError = $state<string | null>(null);
-  // The Follow measurement recorder (temporary tooling for tuning the column detector
-  // and Fit together): Record starts a new file, Stop ends it, like any recorder.
-  type LogState = {
-    follow_log: boolean;
-    follow_log_path: string | null;
-    follow_log_since: number | null;
-    follow_log_lines: number;
-  };
-  let rec = $state<LogState>({ follow_log: false, follow_log_path: null, follow_log_since: null, follow_log_lines: 0 });
-  let recError = $state<string | null>(null);
   // The stall log (always on): where it is and how many lines this run has written.
   let stall = $state<{ path: string | null; notes: number } | null>(null);
   let stallError = $state<string | null>(null);
@@ -84,7 +74,6 @@
     }
   }
   let now = $state(Math.floor(Date.now() / 1000));
-  const elapsed = $derived(rec.follow_log && rec.follow_log_since ? Math.max(0, now - rec.follow_log_since) : 0);
   const probeElapsed = $derived(probe.on && probe.since ? Math.max(0, now - probe.since) : 0);
 
   function mmss(s: number) {
@@ -115,40 +104,16 @@
   async function load() {
     cfg = await invoke<AlertConfig>("alerts_get");
     const s = await invoke<
-      { hotkey_toggle: string; see_through: boolean; see_through_pct: number; fit_max_pct: number } & LogState
+      { hotkey_toggle: string; see_through: boolean; see_through_pct: number; fit_max_pct: number }
     >("glass_state");
     fitMax = s.fit_max_pct;
     seeThrough = s.see_through;
     seePct = s.see_through_pct;
     hotkey = s.hotkey_toggle;
     hotkeyDraft = hotkey;
-    rec = s;
     await loadStall();
     await loadProbe();
   }
-
-  async function setRecording(on: boolean) {
-    recError = null;
-    try {
-      rec = await invoke<LogState>("follow_log_set", { on });
-    } catch (e) {
-      recError = e instanceof Error ? e.message : String(e);
-    }
-  }
-
-  // While recording, the elapsed time and the line count tick once a second.
-  $effect(() => {
-    if (!rec.follow_log) return;
-    const t = setInterval(async () => {
-      now = Math.floor(Date.now() / 1000);
-      try {
-        rec = await invoke<LogState>("glass_state");
-      } catch {
-        /* the next tick asks again */
-      }
-    }, 1000);
-    return () => clearInterval(t);
-  });
 
   // The glass on/off shortcut. Applied on purpose, not on every keystroke: a half-typed
   // combination must not be registered.
@@ -781,36 +746,6 @@
     </p>
     {#if probeError}
       <p class="bad">{probeError}</p>
-    {/if}
-    <h3>Follow recording</h3>
-    <p class="help">
-      A recording of what the column detector reads and what Fit does with it, for tuning
-      the two together: the cursor, the column's edges, the source rectangle, the glass's
-      size and zoom, and Fit's decisions. Structure only — never pixels, never text. Each
-      recording is its own file under <code>%TEMP%</code>, named by its start time; a
-      recording ends with Stop or with the app, and stops itself after 200 000 lines.
-    </p>
-    <div class="record">
-      {#if rec.follow_log}
-        <button class="stop" onclick={() => setRecording(false)} aria-label="Stop recording">
-          <span class="square" aria-hidden="true"></span> Stop
-        </button>
-        <span class="live"><span class="dot" aria-hidden="true"></span> Recording {mmss(elapsed)} · {rec.follow_log_lines} lines</span>
-      {:else}
-        <button class="rec" onclick={() => setRecording(true)} aria-label="Start recording">
-          <span class="dot" aria-hidden="true"></span> Record
-        </button>
-      {/if}
-    </div>
-    <p class="help">
-      {#if rec.follow_log_path}
-        {rec.follow_log ? "Writing to" : "Last recording:"} <code>{rec.follow_log_path}</code>
-      {:else}
-        No recording yet.
-      {/if}
-    </p>
-    {#if recError}
-      <p class="bad">{recError}</p>
     {/if}
   </section>
 

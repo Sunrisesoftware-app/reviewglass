@@ -63,10 +63,6 @@
     fit_max_pct: number;
     pane_width: number | null;
     build: string;
-    follow_log: boolean;
-    follow_log_path: string | null;
-    follow_log_since: number | null;
-    follow_log_lines: number;
     config: "loaded" | "fresh" | "reset-corrupt";
   };
 
@@ -132,13 +128,6 @@
   let build = $state("");
   /** The diff window (adr.rg.028) is open: its button is lit. */
   let diffOpen = $state(false);
-  let followLog = $state(false);
-
-  // The measurement log (Settings, Measurements): Fit's side of the story, so the
-  // detector's readings and the glass's reaction to them read in one file.
-  function mlog(line: string) {
-    if (followLog) void invoke("glass_log", { line });
-  }
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let haveFrame = $state(false);
@@ -198,7 +187,6 @@
   async function fitToPane() {
     if (fitting) return;
     if (!paneFit || !paneLock || mode !== "follow" || !paneWidth) {
-      mlog(`fit skip pinned=${pinned ? 1 : 0} fit=${paneFit ? 1 : 0} lock=${paneLock ? 1 : 0} mode=${mode} pane=${paneWidth ?? "none"} zoomBack=${zoomDerived ? 1 : 0}`);
       if (zoomDerived) {
         zoom = userZoom; // no column to fit: the user's own zoom is back
         await reportView();
@@ -230,14 +218,12 @@
       // The waits and the slack are for the pixel detector's readings.
       const exact = frame.locked;
       const slack = exact ? 1 : FIT_SLACK;
-      const facts = `fit pane=${paneWidth} z=${z} want=${want} size=${size.width} max=${maxW} cap=${fitMaxPct} exact=${exact ? 1 : 0}`;
       const narrower = want < size.width - slack;
       const wideColumn =
         want > size.width + slack && paneWidth > Math.round(screen.availWidth * scale) * FIT_WIDE_COLUMN;
       if ((narrower || wideColumn) && !waitDue && !exact) {
         // Wait and see whether it holds.
         const wait = narrower ? FIT_SHRINK_AFTER : FIT_WIDEN_WAIT;
-        mlog(`${facts} -> ${narrower ? "shrink-wait" : "widen-wait"} ${wait}ms`);
         clearTimeout(waitTimer);
         waitTimer = setTimeout(() => {
           waitDue = true;
@@ -247,9 +233,6 @@
       }
       clearTimeout(waitTimer);
       zoom = z;
-      mlog(
-        `${facts} -> ${Math.abs(want - size.width) > slack ? (want > size.width ? "widen" : "shrink") : "none"}${waitDue ? " after-wait" : ""}${zoomChanged ? " zoom-changed" : ""}`,
-      );
       if (Math.abs(want - size.width) > slack) {
         // Keep the window on its monitor: a glass that grew past the right edge would
         // show its picture off screen.
@@ -303,7 +286,6 @@
     const p = await win.outerPosition();
     const s = await win.innerSize();
     pinCentre = next ? p.x + s.width / 2 : null;
-    mlog(`pinned ${next ? 1 : 0} ${p.x},${p.y} ${s.width}x${s.height}`);
     await invoke("glass_set_pinned", { pinned: next, x: p.x, y: p.y, width: s.width, height: s.height });
     await fitToPane();
   }
@@ -329,16 +311,12 @@
     } finally {
       waitDue = false;
     }
-    if (pinned) {
-      mlog("centre skipped: locked here");
-      return;
-    }
+    if (pinned) return;
     const scale = dpr();
     const s = screen as Screen & { availLeft?: number; availTop?: number };
     const size = await win.outerSize();
     const x = Math.round((s.availLeft ?? 0) * scale + (screen.availWidth * scale - size.width) / 2);
     const y = Math.round((s.availTop ?? 0) * scale + (screen.availHeight * scale - size.height) / 2);
-    mlog(`centre on lock ${x},${y} ${size.width}x${size.height}`);
     await win.setPosition(new PhysicalPosition(x, y));
   }
 
@@ -679,7 +657,6 @@
       fitMaxPct = s.fit_max_pct;
       paneWidth = s.pane_width;
       build = s.build;
-      followLog = s.follow_log;
       if (s.config === "reset-corrupt") {
         notice = "Settings were unreadable; defaults are in effect (the old file is kept as config.json.bak).";
         setTimeout(() => (notice = null), 8000);
@@ -705,7 +682,6 @@
         await win.onResized(async () => {
           await reportView();
           const s = await win.innerSize();
-          mlog(`resized ${s.width}x${s.height}`);
           await invoke("glass_save_size", { width: s.width, height: s.height });
         }),
       );
@@ -729,7 +705,6 @@
           fitMaxPct = ev.payload.fit_max_pct;
           if (maxChanged) void fitToPane();
           paneWidth = ev.payload.pane_width;
-          followLog = ev.payload.follow_log;
           void relayout();
         }),
       );

@@ -200,9 +200,6 @@ fn run(app: AppHandle) {
                             .as_ref()
                             .is_some_and(|l| l.root == under.hwnd && !l.pane.own_window))
                 });
-                crate::measure::log(|| {
-                    format!("frame click {x},{y} found={}", found.is_some() as u8)
-                });
                 match found {
                     Some(pane) => {
                         let same = lock.as_ref().is_some_and(|l| l.pane.rect == pane.rect);
@@ -312,7 +309,6 @@ fn run(app: AppHandle) {
             let front = crate::stall::uia("front", || in_front(l.root, l.claude_pid));
             if let Some(name) = front {
                 crate::stall::note("released", format!("front={name:?}"));
-                crate::measure::log(|| format!("frame released front={name:?}"));
                 lock = None;
                 engine.set_frame(None);
                 engine.set_covered(false);
@@ -382,7 +378,6 @@ fn lock_to(
         ..FrameStatus::default()
     };
     *app.state::<FrameState>().neighbour.lock() = neighbour_of(r, &pane);
-    crate::measure::log(|| format!("frame lock {:?}", pane.rect));
     Lock {
         pane,
         root,
