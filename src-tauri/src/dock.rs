@@ -249,10 +249,28 @@ fn ground(w: &WebviewWindow) -> Option<Ground> {
     })
 }
 
+/// The screen the open drawer's limits were last set for.
+static LIMITED_FOR: Mutex<Option<Ground>> = Mutex::new(None);
+
 /// How far the open drawer can be dragged on this screen.
 fn limit(w: &WebviewWindow, g: Ground) {
+    *LIMITED_FOR.lock() = Some(g);
     let _ = w.set_min_size(Some(g.least()));
     let _ = w.set_max_size(Some(g.most()));
+}
+
+/// An open drawer dragged to another screen: its limits and its remembered size there.
+/// Whether it had come to another. On the way Windows scales it and holds it to the
+/// limits of the screen it left, in physical pixels (from 200 % to 100 %, twice the
+/// least width): a size nobody chose, and not one to remember.
+fn arrived(w: &WebviewWindow, g: Ground, cfg: &DockConfig) -> bool {
+    let limited_for = *LIMITED_FOR.lock();
+    if limited_for == Some(g) {
+        return false;
+    }
+    limit(w, g);
+    let _ = w.set_size(g.open(cfg));
+    true
 }
 
 /// Open or close the drawer: resize the one window and put it back in its corner, so
@@ -306,15 +324,18 @@ pub fn dock_drawer_resized(app: AppHandle, store: State<Store>) -> DockView {
     if app.state::<DockState>().is_open() {
         let now = app
             .get_webview_window(DOCK_LABEL)
-            .and_then(|w| Some((w.outer_size().ok()?, ground(&w)?)));
-        if let Some((size, g)) = now {
-            if let Some((width, height)) = g.remembered(size, &store.get().dock) {
-                let _ = store.update(|c| {
-                    c.dock.drawer_width = width;
-                    c.dock.drawer_height = height;
-                });
+            .and_then(|w| Some((w.outer_size().ok()?, ground(&w)?, w)));
+        if let Some((size, g, w)) = now {
+            let cfg = store.get().dock;
+            if !arrived(&w, g, &cfg) {
+                if let Some((width, height)) = g.remembered(size, &cfg) {
+                    let _ = store.update(|c| {
+                        c.dock.drawer_width = width;
+                        c.dock.drawer_height = height;
+                    });
+                }
             }
-            place(&app, store.get().dock.corner);
+            place(&app, cfg.corner);
         }
     }
     view_of(&app)
@@ -499,10 +520,10 @@ pub fn dock_snap(app: AppHandle, store: State<Store>) -> Corner {
     place(&app, corner);
     remember_screen(&app);
     if app.state::<DockState>().is_open() {
-        // Dragged to a screen with another scaling, its limits are others too.
+        // Dragged to another screen, its limits and its size there are others too.
         if let Some(w) = app.get_webview_window(DOCK_LABEL) {
-            if let Some(g) = ground(&w) {
-                limit(&w, g);
+            if ground(&w).is_some_and(|g| arrived(&w, g, &store.get().dock)) {
+                place(&app, corner);
             }
         }
     }
