@@ -676,7 +676,6 @@ impl Engine {
                 > self.shared.attached_seq.load(Ordering::Relaxed)
     }
 
-    #[cfg(test)]
     pub fn is_still(&self) -> bool {
         self.shared.still.load(Ordering::Relaxed)
     }
