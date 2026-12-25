@@ -14,6 +14,10 @@
 ;   uninstall an older version first without /UPDATE, so a connected ReviewGlass
 ;   leaves a marker, and the new installer's --restore-integration puts the connection
 ;   back within the hour.
+; - Start with Windows: this template deletes the Run value named ${PRODUCTNAME} itself on
+;   an uninstall (not with /UPDATE). --remove-integration runs before that and leaves a
+;   marker, and --restore-integration puts the value back within the hour, so an upgrade
+;   that uninstalls first keeps the user's choice.
 ;
 ; The installer writes nothing into the Claude Code settings itself: Connect in
 ; Settings > Claude Code does, where the user sees the change first.

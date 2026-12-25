@@ -4,6 +4,7 @@
 //! See docs/REVIEWGLASS-SPEC.md section 6 for the module contracts.
 
 mod about;
+pub mod autostart;
 mod capture;
 mod config;
 mod diff;
@@ -181,6 +182,7 @@ pub fn run() {
             if let Err(e) = glass::register_hotkeys(app.handle()) {
                 eprintln!("reviewglass: hotkeys not registered: {e}");
             }
+            autostart::note_start();
             panel::spawn_usage_loop(app.handle().clone());
             spawn_integration_check(app.handle().clone());
             glass::spawn_lens_rider(app.handle().clone());
@@ -252,6 +254,9 @@ pub fn run() {
             explain::explain_run,
             explain::explain_cancel,
             about::app_about,
+            autostart::autostart_state,
+            autostart::autostart_set,
+            autostart::autostart_open_windows_settings,
             integration::integration_state,
             integration::integration_connect,
             integration::integration_disconnect,
