@@ -47,6 +47,8 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
+  import Icon from "$lib/Icon.svelte";
+  import { press } from "$lib/press";
 
   type GlassState = {
     visible: boolean;
@@ -63,6 +65,7 @@
     fit_max_pct: number;
     pane_width: number | null;
     build: string;
+    hotkey_toggle: string;
     config: "loaded" | "fresh" | "reset-corrupt";
   };
 
@@ -83,7 +86,7 @@
   const FIT_WIDE_COLUMN = 0.5; // a column wider than this share of the screen is suspect (a toolbar band read as one column) …
   const FIT_WIDEN_WAIT = 3000; // … and widening to it waits this long: longer than the lock holds a lost column (2 s), so a reading that only persisted through a hold never widens the glass
   const BORDER_CSS = 3; // the glass's border, per side, in CSS px
-  const TAB_CSS = 26; // the tab below the glass's corner, CSS px at bar size 100 %
+  const TAB_CSS = 30; // the tab below the glass's corner, CSS px at bar size 100 %
 
   let canvas: HTMLCanvasElement;
   let pictureEl = $state<HTMLElement | null>(null);
@@ -126,6 +129,7 @@
     note: null,
   });
   let build = $state("");
+  let hotkey = $state("");
   /** The diff window (adr.rg.028) is open: its button is lit. */
   let diffOpen = $state(false);
   let error = $state<string | null>(null);
@@ -582,13 +586,6 @@
     }
   }
 
-  // A control must not also drag or freeze the window, so each swallows its own event.
-  function control(e: Event, run: () => void) {
-    e.stopPropagation();
-    e.preventDefault();
-    run();
-  }
-
   // Grips resize the window: a frameless transparent window has no system border.
   const GRIPS = [
     ["n", "North"],
@@ -657,6 +654,7 @@
       fitMaxPct = s.fit_max_pct;
       paneWidth = s.pane_width;
       build = s.build;
+      hotkey = s.hotkey_toggle;
       if (s.config === "reset-corrupt") {
         notice = "Settings were unreadable; defaults are in effect (the old file is kept as config.json.bak).";
         setTimeout(() => (notice = null), 8000);
@@ -705,6 +703,7 @@
           fitMaxPct = ev.payload.fit_max_pct;
           if (maxChanged) void fitToPane();
           paneWidth = ev.payload.pane_width;
+          hotkey = ev.payload.hotkey_toggle;
           void relayout();
         }),
       );
@@ -776,8 +775,13 @@
   style="--ui: {uiScale}; --tab: {tabH}px; --see: {(100 - seePct) / 100}"
   role="presentation"
 >
+  <!-- The row's buttons never move: what the bar says about the pane has a place of its
+       own at the end of them, as wide as the bar leaves it, and a control that comes and
+       goes keeps its room. A bar that wrapped when a pane was locked also changed the
+       picture's height under the reader's eyes. -->
   <header
     class="titlebar"
+    class:lens
     {onpointerdown}
     {oncontextmenu}
     onpointerenter={() => setHover(true)}
@@ -786,9 +790,10 @@
     tabindex="-1"
     aria-label="ReviewGlass"
   >
+    <!-- Moved by the pointer only: the drag is the system's, so the keyboard skips it. -->
     <button
-      class="grab"
-      class:held={pinned}
+      class="rg-tool grab"
+      tabindex="-1"
       title={pinned ? "Locked here — press the open lock to move the glass" : "Drag to move the glass"}
       aria-label="Move the glass"
       aria-disabled={pinned}
@@ -796,211 +801,249 @@
         if (e.button !== 0) return;
         e.stopPropagation();
         dragWindow();
-      }}>✥</button
+      }}><Icon name="move" /></button
     >
-    <span class="name" title={build ? `Build ${build} — version, commit; a + means uncommitted changes` : ""}
+    <span class="name" title={build ? `ReviewGlass build ${build} — version, commit; a + means uncommitted changes` : ""}
       >ReviewGlass{#if build}<span class="build">{build}</span>{/if}</span
     >
-    {#if mode !== "lens"}
-      <!-- Lock here (adr.rg.030): the glass keeps this place and size until the open
-           lock beside it is pressed; nothing the panes do moves it. -->
-      {#if pinned}
-        <span class="pinned" title="Locked here: this place and size stay, whichever pane is locked, and after a restart"
-          >🔒 Locked here</span
-        >
-        <button
-          title="Unlock: the glass can be moved and resized again, and a pane lock may centre and widen it"
-          aria-label="Unlock the glass's place"
-          onpointerdown={(e) => control(e, () => setPinned(false))}>🔓</button
-        >
-      {:else}
-        <button
-          title="Keep the glass exactly here and at this size: no centring, no widening, no moving, until you unlock it"
-          aria-label="Lock the glass here"
-          onpointerdown={(e) => control(e, () => setPinned(true))}>🔒 Lock here</button
-        >
-      {/if}
-    {/if}
 
     {#if mode === "lens"}
-      <span class="hint">
+      <span class="hint" title="Lens: double-click to keep as a still, right-click for options, L to leave">
         Lens — <b>double-click</b> to keep as a still · <b>right-click</b> for options ·
         <b>L</b> to leave
       </span>
     {:else}
-      <div class="modes" role="radiogroup" aria-label="Mode">
+      <!-- Lock here (adr.rg.030): the glass keeps this place and size until the open lock beside
+           it is pressed; nothing the panes do moves it. Both forms hold their room. -->
+      <span class="stack">
         <button
+          class="rg-tool"
+          class:away={pinned}
+          title="Keep the glass exactly here and at this size: no centring, no widening, no moving, until you unlock it"
+          aria-label="Lock the glass here"
+          {...press(() => setPinned(true))}><Icon name="lock" /> Lock here</button
+        >
+        <span class="pinned" class:away={!pinned}>
+          <span title="Locked here: this place and size stay, whichever pane is locked, and after a restart">Locked</span>
+          <button
+            class="rg-tool on"
+            title="Unlock: the glass can be moved and resized again, and a pane lock may centre and widen it"
+            aria-label="Unlock the glass's place"
+            {...press(() => setPinned(false))}><Icon name="unlock" /></button
+          >
+        </span>
+      </span>
+
+      <div class="rg-modes" role="group" aria-label="Glass">
+        <button
+          class="rg-tool follow"
           class:on={mode === "follow"}
-          role="radio"
-          aria-checked={mode === "follow"}
+          data-label="Follow"
+          aria-pressed={mode === "follow"}
           title="The glass stays here and shows what is around the cursor"
-          onpointerdown={(e) => control(e, () => setMode("follow"))}>Follow</button
+          {...press(() => setMode("follow"))}>Follow</button
         >
         <button
-          role="radio"
-          aria-checked="false"
+          class="rg-tool lens"
+          data-label="Lens"
+          aria-pressed="false"
           title="The glass rides on the cursor like a lens (L)"
-          onpointerdown={(e) => control(e, () => setMode("lens"))}>Lens</button
+          {...press(() => setMode("lens"))}>Lens</button
         >
         <button
+          class="rg-tool still"
           class:on={mode === "still"}
-          role="radio"
-          aria-checked={mode === "still"}
+          data-label="Still"
+          aria-pressed={mode === "still"}
           title="Keep this picture as a still; drag it anywhere (F)"
-          onpointerdown={(e) => control(e, () => setMode("still"))}>Still</button
+          {...press(() => setMode("still"))}>Still</button
         >
       </div>
 
-      <span class="sep"></span>
+      <span class="rg-sep"></span>
+
+      <span class="group">
+        <button
+          class="rg-tool"
+          title={frozen
+            ? "A still keeps its zoom — press Follow to change it"
+            : zoom <= ZOOM_MIN
+              ? `The zoom is at its lowest, ${ZOOM_MIN * 100} %`
+              : "Zoom out (− or wheel down)"}
+          aria-label="Zoom out"
+          disabled={frozen || zoom <= ZOOM_MIN}
+          {...press(() => setZoom(zoom - ZOOM_STEP))}><Icon name="minus" /></button
+        >
+        <span
+          class="value"
+          class:derived={zoomDerived}
+          aria-live="polite"
+          title={zoomDerived
+            ? `Lowered from ${Math.round(userZoom * 100)} % so the whole column fits the screen (Fit)`
+            : "Zoom"}>{Math.round(zoom * 100)}%{zoomDerived ? "↓" : ""}</span
+        >
+        <button
+          class="rg-tool"
+          title={frozen
+            ? "A still keeps its zoom — press Follow to change it"
+            : zoomDerived
+              ? "The column would not fit the screen at a higher zoom (Fit is on)"
+              : zoom >= ZOOM_MAX
+                ? `The zoom is at its highest, ${ZOOM_MAX * 100} %`
+                : "Zoom in (+ or wheel up)"}
+          aria-label="Zoom in"
+          disabled={frozen || zoom >= ZOOM_MAX || zoomDerived}
+          {...press(() => setZoom(zoom + ZOOM_STEP))}><Icon name="plus" /></button
+        >
+      </span>
+
+      <span class="rg-sep"></span>
+
+      <span class="group">
+        <button
+          class="rg-tool"
+          title={pinned ? "Locked here — press the open lock to resize the glass" : "Smaller glass"}
+          aria-label="Smaller glass"
+          disabled={pinned}
+          {...press(() => resizeBy(1 / SIZE_STEP))}><Icon name="smaller" /></button
+        >
+        <button
+          class="rg-tool"
+          title={pinned ? "Locked here — press the open lock to resize the glass" : "Larger glass"}
+          aria-label="Larger glass"
+          disabled={pinned}
+          {...press(() => resizeBy(SIZE_STEP))}><Icon name="larger" /></button
+        >
+      </span>
+
+      <span class="rg-sep"></span>
+
+      <span class="group">
+        <button
+          class="rg-tool"
+          class:on={halo}
+          title={halo ? "Cursor halo is on: a ring marks the pointer on screen" : "Show a ring around the pointer on screen"}
+          aria-label="Cursor halo"
+          aria-pressed={halo}
+          {...press(() => setHalo(!halo))}><Icon name="halo" /></button
+        >
+        <button
+          class="rg-tool"
+          class:on={seeThrough}
+          title={seeThrough
+            ? `See-through is on: with the pointer over the picture, ${seePct} % of the screen behind shows through, so a control under the glass is found by sight (level in Settings › Glass)`
+            : "See-through is off: the picture stays solid under the pointer"}
+          aria-label="See-through under the pointer"
+          aria-pressed={seeThrough}
+          {...press(() => invoke("glass_set_see_through", { on: !seeThrough }))}><Icon name="see-through" /></button
+        >
+        <button
+          class="rg-tool"
+          title="Bar size ({Math.round(uiScale * 100)} %) — a menu of sizes"
+          aria-label="Bar size"
+          aria-haspopup="menu"
+          {...press(uiScaleMenu)}>Aa</button
+        >
+      </span>
+
+      <span class="rg-sep"></span>
+
+      <span class="group">
+        <button
+          class="rg-tool"
+          class:on={paneLock}
+          title={paneLock
+            ? "Column lock is on: the picture holds the column under the cursor and follows it up and down; the frame on screen shows the column"
+            : "Lock the picture to the column under the cursor; a frame on screen shows what was found"}
+          aria-label="Column lock"
+          aria-pressed={paneLock}
+          {...press(() => setPaneLock(!paneLock))}>Column</button
+        >
+        <button
+          class="rg-tool"
+          class:on={paneFit && paneLock}
+          disabled={!paneLock}
+          title={!paneLock
+            ? "Fit needs the column lock — press Column first"
+            : pinned
+              ? paneFit
+                ? "Fit is on: locked here, the glass widens and narrows around its centre to the locked pane's width at this zoom, and does not move"
+                : "Let the glass locked here widen and narrow around its centre to the locked pane's width"
+              : paneFit
+                ? `Fit is on: the glass's width follows the column at this zoom, up to ${fitMaxPct} % of the screen (Settings › Glass); a wider column is read by moving the pointer along it`
+                : "Let the glass's width follow the column at this zoom"}
+          aria-label="Fit width to the column"
+          aria-pressed={paneFit && paneLock}
+          {...press(() => setPaneFit(!paneFit))}>Fit</button
+        >
+      </span>
 
       <button
-        title="Zoom out (− or wheel down)"
-        aria-label="Zoom out"
-        disabled={frozen || zoom <= ZOOM_MIN}
-        onpointerdown={(e) => control(e, () => setZoom(zoom - ZOOM_STEP))}>−</button
-      >
-      <span
-        class="value"
-        class:derived={zoomDerived}
-        aria-live="polite"
-        title={zoomDerived
-          ? `Lowered from ${Math.round(userZoom * 100)}% so the whole column fits the screen (Fit)`
-          : "Zoom"}>{Math.round(zoom * 100)}%{zoomDerived ? "↓" : ""}</span
-      >
-      <button
-        title={zoomDerived ? "The column would not fit the screen at a higher zoom (Fit is on)" : "Zoom in (+ or wheel up)"}
-        aria-label="Zoom in"
-        disabled={frozen || zoom >= ZOOM_MAX || zoomDerived}
-        onpointerdown={(e) => control(e, () => setZoom(zoom + ZOOM_STEP))}>+</button
-      >
-
-      <span class="sep"></span>
-
-      <button
-        title="Smaller window"
-        aria-label="Smaller window"
-        disabled={pinned}
-        onpointerdown={(e) => control(e, () => resizeBy(1 / SIZE_STEP))}>▭−</button
-      >
-      <button
-        title="Larger window"
-        aria-label="Larger window"
-        disabled={pinned}
-        onpointerdown={(e) => control(e, () => resizeBy(SIZE_STEP))}>▭+</button
-      >
-
-      <span class="sep"></span>
-
-      <button
-        class:on={halo}
-        title={halo ? "Cursor halo is on: a ring marks the pointer on screen" : "Show a ring around the pointer on screen"}
-        aria-label="Cursor halo"
-        aria-pressed={halo}
-        onpointerdown={(e) => control(e, () => setHalo(!halo))}>◉</button
-      >
-      <button
-        title="Bar size ({Math.round(uiScale * 100)}%) — click for a menu of sizes"
-        aria-label="Bar size"
-        aria-haspopup="menu"
-        onpointerdown={(e) => control(e, () => uiScaleMenu())}>Aa</button
-      >
-
-      <span class="sep"></span>
-
-      <button
-        class:on={paneLock}
-        title={paneLock
-          ? "Column lock is on: the picture holds the column under the cursor and follows it up and down; the frame on screen shows the column"
-          : "Lock the picture to the column under the cursor; a frame on screen shows what was found"}
-        aria-label="Column lock"
-        aria-pressed={paneLock}
-        onpointerdown={(e) => control(e, () => setPaneLock(!paneLock))}>Column</button
-      >
-      <button
-        class:on={paneFit && paneLock}
-        disabled={!paneLock}
-        title={pinned
-          ? paneFit
-            ? "Fit is on: locked here, the glass widens and narrows around its centre to the locked pane's width at this zoom, and does not move"
-            : "Let the glass locked here widen and narrow around its centre to the locked pane's width"
-          : !paneLock
-            ? "Fit needs the column lock"
-            : paneFit
-              ? `Fit is on: the window's width follows the column at this zoom, up to ${fitMaxPct} % of the screen (Settings > Glass); a wider column is read by moving the pointer along it`
-              : "Let the window's width follow the column at this zoom"}
-        aria-label="Fit width to the column"
-        aria-pressed={paneFit && paneLock}
-        onpointerdown={(e) => control(e, () => setPaneFit(!paneFit))}>Fit</button
-      >
-      {#if paneLock && mode === "follow"}
-        {#if frame.locked}
-          <!-- Locked to a pane by a click (adr.rg.026). -->
-          <span
-            class="value pane locked"
-            class:covered={frame.covered_by !== null}
-            aria-live="polite"
-            title={frame.covered_by
-              ? `Holding the last picture: ${frame.covered_by} is in front of the locked pane`
-              : `Locked to ${frame.own_window ? "the session window" : "the pane"}${frame.title ? ` "${frame.title}"` : ""}; the picture stays inside it. Click another pane, or press ← → (Ctrl+Alt+← → from anywhere), to move the lock`}
-          >
-            {frame.covered_by ? `held — ${frame.covered_by} in front` : `▣ ${frame.title ?? "pane"}`}
-          </span>
-          <button
-            title="Release the lock: the picture follows the cursor again until you click a pane"
-            aria-label="Release the pane lock"
-            onpointerdown={(e) => control(e, () => invoke("frame_release"))}>✕</button
-          >
-        {:else if frame.note}
-          <span class="value pane" aria-live="polite" title={frame.note}>{frame.note}</span>
-        {:else if frame.in_app}
-          <span class="value pane" aria-live="polite" title="Inside the Claude app the glass locks to a pane when you click it">
-            click a pane to lock
-          </span>
-        {:else}
-          <span class="value pane" aria-live="polite" title={paneWidth ? "Width of the column under the cursor, in screen pixels" : "No column boundaries were found around the cursor; the picture follows the cursor in both directions meanwhile"}>
-            {paneWidth ? `${paneWidth} px` : "no column here"}
-          </span>
-        {/if}
-      {/if}
-
-      <button
-        class:on={seeThrough}
-        title={seeThrough
-          ? `See-through is on: with the pointer over the picture, ${seePct} % of the screen behind shows through, so a control under the glass is found by sight (level in Settings > Glass)`
-          : "See-through is off: the picture stays solid under the pointer"}
-        aria-label="See-through under the pointer"
-        aria-pressed={seeThrough}
-        onpointerdown={(e) => control(e, () => invoke("glass_set_see_through", { on: !seeThrough }))}>◐</button
-      >
-
-      <button
+        class="rg-tool"
         class:on={diffOpen}
         title={diffOpen
           ? "Close the diff window (Ctrl+Alt+D)"
           : "Open the diff window: the locked pane's session's changes, attached beside the glass where there is room (Ctrl+Alt+D)"}
         aria-label="Diff window"
         aria-pressed={diffOpen}
-        onpointerdown={(e) => control(e, () => invoke("diffwin_toggle"))}>⧉ Diff</button
+        {...press(() => invoke("diffwin_toggle"))}><Icon name="diff" /><span class="word">Diff</span></button
       >
 
-      <span class="spacer"></span>
-
-      <button
-        title="Open the dock's drawer: sessions, diff and settings"
-        aria-label="Open the dock's drawer"
-        onpointerdown={(e) => control(e, () => invoke("panel_show"))}>▤</button
-      >
-      <button
-        title="Hide — Ctrl+Alt+G or the tray icon brings it back (Esc)"
-        aria-label="Hide"
-        onpointerdown={(e) => control(e, () => invoke("glass_hide"))}>▁</button
-      >
-      <button
-        class="quit"
-        title="Quit ReviewGlass"
-        aria-label="Quit"
-        onpointerdown={(e) => control(e, () => invoke("app_quit"))}>✕</button
-      >
+      <!-- What the glass is reading, in words, and the window's own buttons: one piece,
+           so a narrow bar wraps them together. Always here, empty or not. -->
+      <span class="tail">
+      <span class="status">
+        {#if mode === "still"}
+          <span class="pane" title="A still: this picture stays as it is until you press Follow (or F)">a still — Follow resumes</span>
+        {:else if paneLock}
+          {#if frame.locked}
+            <!-- Locked to a pane by a click (adr.rg.026). -->
+            <span
+              class="pane"
+              class:locked={!frame.covered_by}
+              aria-live="polite"
+              title={frame.covered_by
+                ? `Holding the last picture: ${frame.covered_by} is in front of the locked pane`
+                : `Locked to ${frame.own_window ? "the session window" : "the pane"}${frame.title ? ` "${frame.title}"` : ""}; the picture stays inside it. Click another pane, or press ← → (Ctrl+Alt+← → from anywhere), to move the lock`}
+              >{frame.covered_by ? `held — ${frame.covered_by} in front` : (frame.title ?? "pane locked")}</span
+            >
+            <button
+              class="rg-tool"
+              title="Release the pane: the picture follows the cursor again until you click a pane"
+              aria-label="Release the pane lock"
+              {...press(() => invoke("frame_release"))}><Icon name="release" /><span class="word">Release</span></button
+            >
+          {:else if frame.note}
+            <span class="pane" aria-live="polite" title={frame.note}>{frame.note}</span>
+          {:else if frame.in_app}
+            <span class="pane" title="Inside the Claude app the glass locks to a pane when you click it">click a pane to lock</span>
+          {:else if paneWidth}
+            <span class="pane" title="Width of the column under the cursor, in screen pixels">column {paneWidth} px</span>
+          {:else}
+            <span class="pane" title="No column boundaries were found around the cursor; the picture follows the cursor in both directions meanwhile"
+              >no column here</span
+            >
+          {/if}
+        {/if}
+      </span>
+      <span class="group">
+        <button
+          class="rg-tool"
+          title="Open the drawer: sessions, diff and settings"
+          aria-label="Open the drawer"
+          {...press(() => invoke("panel_show"))}><Icon name="drawer" /></button
+        >
+        <button
+          class="rg-tool"
+          title="Hide the glass (Esc) — the dock{hotkey ? `, ${hotkey}` : ''} or the tray icon brings it back"
+          aria-label="Hide the glass"
+          {...press(() => invoke("glass_hide"))}><Icon name="hide" /></button
+        >
+        <button class="rg-tool quit" title="Quit ReviewGlass" aria-label="Quit ReviewGlass" {...press(() => invoke("app_quit"))}
+          ><Icon name="close" /></button
+        >
+      </span>
+      </span>
     {/if}
   </header>
 
@@ -1008,12 +1051,17 @@
     <canvas bind:this={canvas}></canvas>
 
     {#if error}
-      <div class="overlay error"><span>{error}</span></div>
+      <div class="overlay error">
+        <span role="alert"
+          ><b>No picture.</b> {error}. ReviewGlass keeps trying; if this stays, hide the glass and switch it on again
+          from the dock.</span
+        >
+      </div>
     {:else if !haveFrame}
-      <div class="overlay hint"><span>Waiting for the first frame…</span></div>
+      <div class="overlay"><span>Waiting for the screen's first picture…</span></div>
     {/if}
     {#if notice}
-      <div class="overlay notice">{notice}</div>
+      <div class="overlay notice" role="status">{notice}</div>
     {/if}
   </div>
 
@@ -1036,8 +1084,8 @@
     onpointerleave={() => setHover(false)}
   >
     <button
-      class="move"
-      class:held={pinned}
+      class="rg-tool grab"
+      tabindex="-1"
       title={pinned ? "Locked here — press the open lock on the bar to move the glass" : "Drag to move the glass"}
       aria-label="Move the glass"
       aria-disabled={pinned}
@@ -1045,28 +1093,35 @@
         if (e.button !== 0) return;
         e.preventDefault();
         dragWindow();
-      }}>✥</button
+      }}><Icon name="move" /></button
     >
     <button
+      class="rg-tool"
       title="Hide the glass — the dock brings it back"
       aria-label="Hide the glass"
-      onpointerdown={(e) => control(e, () => invoke("glass_hide"))}>▁</button
+      {...press(() => invoke("glass_hide"))}><Icon name="hide" /></button
     >
   </div>
 {/if}
 
 <style>
-  :global(html, body) {
-    margin: 0;
-    background: transparent;
-    overflow: hidden;
-  }
-
   /* One colour per mode, on the border and on the active mode button, so the state
      reads from across the room. */
+  .glass,
+  .tab {
+    --mode: var(--follow);
+    font: calc(var(--text) * var(--ui)) var(--sans);
+    color: var(--fg);
+    user-select: none;
+  }
+  .glass.lens {
+    --mode: var(--lens);
+  }
+  .glass.still,
+  .tab.still {
+    --mode: var(--still);
+  }
   .glass {
-    --mode: #ffc800;
-    --ui: 1;
     position: relative;
     box-sizing: border-box;
     display: flex;
@@ -1078,135 +1133,127 @@
     overflow: hidden;
     background: #161616;
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.7);
-    font: calc(13px * var(--ui)) system-ui, sans-serif;
-    color: #eee;
-    user-select: none;
-  }
-  .glass.lens {
-    --mode: #ffffff;
-  }
-  .glass.still {
-    --mode: #5ab4ff;
+    container-type: inline-size;
   }
 
   .titlebar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.17em;
-    min-height: calc(30px * var(--ui));
-    padding: 0 0.5em 0 0.35em;
-    background: #202020;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    gap: 0.1em;
+    min-height: calc(32px * var(--ui));
+    padding: 0.08em 0.3em;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--line);
     cursor: move;
     flex: none;
   }
-  .titlebar button.grab {
-    margin-right: 0.3em;
-    font-size: 1.15em;
+  .grab {
     cursor: move;
-    opacity: 0.8;
   }
   .name {
-    margin-right: 0.8em;
+    margin-right: 0.5em;
     font-weight: 600;
-    letter-spacing: 0.01em;
-    opacity: 0.9;
     white-space: nowrap;
   }
   .build {
+    display: none;
     margin-left: 0.5em;
     font-weight: 400;
-    font-size: 0.85em;
-    opacity: 0.6;
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
+  /* The words give way before the controls do: the build first (it is in the name's
+     tooltip and in Settings), then the name, so the bar stays one row down to 900 px and
+     the reader keeps the height. Then the rules between the groups. */
+  @container (min-width: 1260px) {
+    .build {
+      display: inline;
+    }
+  }
+  @container (max-width: 1000px) {
+    .titlebar:not(.lens) .name,
+    .titlebar .word {
+      display: none;
+    }
+  }
+  @container (max-width: 700px) {
+    .titlebar .rg-sep {
+      display: none;
+    }
+  }
   .hint {
-    opacity: 0.85;
+    flex: 1 1 0;
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .hint b {
-    color: #fff;
+  .group {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    gap: 0.1em;
   }
-  .modes {
-    display: flex;
-    padding: 2px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.08);
+  /* Two forms of one control in one place, as wide as the wider. */
+  .stack {
+    display: inline-grid;
+    flex: none;
+    align-items: center;
+    justify-items: start;
   }
-  .modes button {
-    padding: 0.15em 0.75em;
-    border-radius: 4px;
+  .stack > * {
+    grid-area: 1 / 1;
   }
-  .modes button.on {
-    background: var(--mode);
-    color: #111;
+  .away {
+    visibility: hidden;
+  }
+  .pinned {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    padding-left: 0.45em;
     font-weight: 600;
-  }
-  .titlebar button {
-    min-width: 1.85em;
-    height: 1.7em;
-    padding: 0 0.4em;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .titlebar button:hover:not(:disabled):not(.on) {
-    background: rgba(255, 255, 255, 0.16);
-  }
-  .titlebar button:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-  .titlebar button.quit:hover {
-    background: rgba(200, 40, 40, 0.85);
-    color: #fff;
-  }
-  .titlebar button.on:not(.modes button) {
-    background: rgba(255, 140, 0, 0.35);
+    white-space: nowrap;
   }
   .value {
-    min-width: 3.2em;
+    min-width: 3.4em;
     text-align: center;
-    opacity: 0.85;
     font-variant-numeric: tabular-nums;
   }
   .value.derived {
-    color: #ffc800;
+    color: var(--warn);
   }
-  .value.pane {
+  .tail {
+    display: flex;
+    align-items: center;
+    flex: 1 1 13.6em;
     min-width: 0;
-    padding: 0 0.3em;
+  }
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 0.3em;
+    flex: 1 1 0;
+    min-width: 0;
+    height: var(--control-h);
+    padding: 0 0.4em;
+    font-variant-numeric: tabular-nums;
+  }
+  .pane {
+    flex: 1;
+    color: var(--muted);
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    opacity: 0.7;
   }
-  /* Locked to a pane: said in the Follow colour, at full strength. */
-  .value.pane.locked {
-    max-width: 22em;
-    color: #ffc800;
-    opacity: 1;
-  }
-  .value.pane.locked.covered {
-    color: inherit;
-    opacity: 0.85;
-    font-style: italic;
-  }
-  .sep {
-    width: 1px;
-    height: 1.2em;
-    margin: 0 0.35em;
-    background: rgba(255, 255, 255, 0.22);
-  }
-  .spacer {
-    flex: 1;
+  /* Locked to a pane: said at full strength, with the mode's colour beside it. */
+  .pane.locked {
+    padding-left: 0.5em;
+    border-left: 3px solid var(--follow-edge);
+    color: var(--fg);
+    font-weight: 600;
   }
 
   .picture {
@@ -1243,6 +1290,7 @@
     opacity: var(--see);
   }
 
+  /* Words over the picture bring a dark ground of their own, whatever is under them. */
   .overlay {
     position: absolute;
     inset: 0;
@@ -1250,31 +1298,28 @@
     place-items: center;
     padding: 12px;
     color: #fff;
+    line-height: var(--leading);
     text-align: center;
     pointer-events: none;
   }
   .overlay span {
-    max-width: 90%;
-    padding: 6px 10px;
-    border-radius: 6px;
-    background: rgba(0, 0, 0, 0.75);
+    max-width: 60ch;
+    padding: 6px 12px;
+    border-radius: var(--radius);
+    background: rgba(0, 0, 0, 0.85);
   }
   .overlay.error span {
-    background: rgba(150, 20, 20, 0.9);
+    background: #7a1414;
   }
   .overlay.notice {
     inset: auto 0 0 0;
-    padding: 6px 10px;
-    background: rgba(0, 0, 0, 0.75);
+    padding: 6px 12px;
+    background: rgba(0, 0, 0, 0.85);
   }
 
-  .grip {
-    position: absolute;
-  }
   /* The tab: hangs from the glass's bottom-right corner, outside it, in the mode's
      colour. The window around it is cut away, so it is all there is below the glass. */
   .tab {
-    --mode: #ffc800;
     position: fixed;
     right: 0;
     bottom: 0;
@@ -1282,44 +1327,17 @@
     display: flex;
     align-items: stretch;
     gap: 2px;
-    padding: 0 3px 3px;
     border: 3px solid var(--mode);
     border-top: 0;
     border-radius: 0 0 6px 6px;
-    background: #161616;
-    font: calc(13px * var(--ui)) system-ui, sans-serif;
-    user-select: none;
+    background: var(--chrome);
   }
-  .tab.still {
-    --mode: #5ab4ff;
+  .tab .rg-tool {
+    height: auto;
+    min-width: 2.4em;
   }
-  .tab button {
-    min-width: 2.2em;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: #eee;
-    font: inherit;
-    cursor: pointer;
-  }
-  .tab button:hover {
-    background: rgba(255, 255, 255, 0.14);
-  }
-  .tab button.move {
-    cursor: move;
-  }
-  /* Locked here: the handles say they will not move the glass. */
-  .titlebar button.grab.held,
-  .tab button.move.held {
-    cursor: not-allowed;
-    opacity: 0.35;
-  }
-  .pinned {
-    padding: 0.1em 0.5em;
-    border-radius: 4px;
-    background: rgba(255, 140, 0, 0.35);
-    font-weight: 600;
-    white-space: nowrap;
+  .grip {
+    position: absolute;
   }
   /* The top edge and corners are thin strips on the border itself, so they never sit
      on a title-bar button; the bottom corners can afford to be generous. */
