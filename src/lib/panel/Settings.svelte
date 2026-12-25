@@ -6,6 +6,7 @@
   import { listen } from "@tauri-apps/api/event";
   import type { ExplainConfig, ExplainView } from "./types";
   import { explain, loadExplain } from "./explain.svelte";
+  import StartWithWindows from "./StartWithWindows.svelte";
 
   type AlertConfig = { enabled: boolean; thresholds: number[] };
 
@@ -511,6 +512,8 @@
       {/if}
     </div>
   </section>
+
+  <section><StartWithWindows /></section>
 
   <section>
     <h2>Glass</h2>

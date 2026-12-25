@@ -39,7 +39,7 @@ pub fn about_open_releases() -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn open_in_browser(url: &str) -> Result<(), String> {
+pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -68,7 +68,7 @@ fn open_in_browser(url: &str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn open_in_browser(_url: &str) -> Result<(), String> {
+pub(crate) fn open_in_browser(_url: &str) -> Result<(), String> {
     Err("opening a browser is Windows-only in this build".into())
 }
 

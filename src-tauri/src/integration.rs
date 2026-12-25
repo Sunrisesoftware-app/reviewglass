@@ -479,7 +479,7 @@ pub fn state_at(p: &Paths) -> IntegrationState {
 
 /// Write through a temporary file beside the target and a rename, so a reader never
 /// sees half a file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -601,7 +601,7 @@ pub fn disconnect_at(p: &Paths, remove_collectors: bool) -> Result<IntegrationSt
 
 /// How long the uninstaller's marker stands: an upgrade that uninstalls the old version
 /// first installs the new one within minutes; a reinstall a day later is a new start.
-const RECONNECT_WITHIN_S: u64 = 3600;
+pub(crate) const RECONNECT_WITHIN_S: u64 = 3600;
 
 /// What `--remove-integration` leaves when it disconnects a connected ReviewGlass.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -610,7 +610,7 @@ struct Reconnect {
     record: Record,
 }
 
-fn now_s() -> u64 {
+pub(crate) fn now_s() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

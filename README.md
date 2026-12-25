@@ -92,13 +92,18 @@ Releases are published on [GitHub Releases](https://github.com/Sunrisesoftware-a
    status line of your own, you choose whether it stays on screen (ReviewGlass runs it)
    or ReviewGlass's replaces it. **Disconnect** in the same place takes it all back.
 
-**Upgrading:** run a newer installer over the installed one. The connection stays.
+**Starting with Windows** is off until you turn it on in **Settings > Start with
+Windows**. ReviewGlass then starts when you sign in, with only its dock and tray icon.
+It is one entry in your user's Windows startup list, and the same switch removes it.
+
+**Upgrading:** run a newer installer over the installed one. The connection and
+the Start with Windows choice stay.
 ReviewGlass never checks for updates itself (ADR-0037); Settings > About shows your
 version and opens the releases page. A winget package will follow the first release.
 
 **Uninstalling:** Windows Settings > Apps. The uninstaller removes ReviewGlass's entries
-from your Claude Code settings, puts your own status line back and removes the
-collectors; `~/.reviewglass` keeps only its logs and the spool.
+from your Claude Code settings, puts your own status line back, and removes the
+collectors and the Windows startup entry; `~/.reviewglass` keeps only its logs and the spool.
 
 ## Building from source
 
