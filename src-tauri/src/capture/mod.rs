@@ -554,9 +554,15 @@ impl Engine {
         self.view.lock().mode
     }
 
-    /// Freeze on the current source rectangle, or resume following the cursor.
+    /// Freeze on the current source rectangle, or resume following the cursor. A still
+    /// that holds its picture stays that picture when Still is asked for again: the
+    /// dock's button on a glass that was switched off brings the captured still back, as
+    /// the RG mark does, and never replaces it with a new one (adr.rg.012).
     pub fn set_mode(&self, mode: Mode) {
         let mut v = self.view.lock();
+        if mode == Mode::Frozen && v.mode == Mode::Frozen && self.is_still() {
+            return;
+        }
         if mode == Mode::Frozen && v.mode != Mode::Frozen {
             let s = *self.shared.source.lock();
             v.frozen_origin = (s.x, s.y);
@@ -1067,6 +1073,49 @@ mod tests {
         e.set_mode(Mode::Frozen);
         assert!(e.is_still());
         assert!(!e.shared.freeze_after_publish.load(Ordering::Relaxed));
+    }
+
+    fn looking_at(e: &Engine, x: i32, y: i32) {
+        *e.shared.source.lock() = SourceRect {
+            x,
+            y,
+            w: 264,
+            h: 120,
+        };
+    }
+
+    #[test]
+    fn a_still_switched_off_and_on_is_the_same_still() {
+        let e = Engine::new();
+        pretend_running(&e, 3);
+        looking_at(&e, 640, 480);
+        e.set_enabled(true);
+        e.set_mode(Mode::Frozen);
+        assert!(e.is_still(), "the picture in hand is held at once");
+
+        // Off ends the capture; Still pressed again must not photograph the place anew.
+        e.set_enabled(false);
+        e.set_enabled(true);
+        e.set_mode(Mode::Frozen);
+        assert!(e.is_still(), "the captured picture is kept");
+        assert!(!e.shared.freeze_after_publish.load(Ordering::Relaxed));
+        assert_eq!(e.view.lock().frozen_origin, (640, 480));
+    }
+
+    /// Still from the dock with the glass off in Follow: the place the glass last
+    /// looked at, not the dock the cursor is on at the click.
+    #[test]
+    fn a_still_from_off_is_a_new_picture_of_the_last_place() {
+        let e = Engine::new();
+        pretend_running(&e, 3);
+        looking_at(&e, 640, 480);
+        e.set_enabled(true);
+        e.set_enabled(false);
+        e.set_enabled(true);
+        e.set_mode(Mode::Frozen);
+        assert_eq!(e.view.lock().frozen_origin, (640, 480));
+        assert!(!e.is_still(), "one new frame is let through, then held");
+        assert!(e.shared.freeze_after_publish.load(Ordering::Relaxed));
     }
 
     #[test]

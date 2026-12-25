@@ -335,7 +335,11 @@
         aria-pressed={lit === "still"}
         title={lit === "still"
           ? "A still is on screen — click to switch it off"
-          : "Keep what the glass shows as a still"}
+          : visible
+            ? "Keep what the glass shows as a still"
+            : frozen
+              ? "Bring the still back"
+              : "Switch the glass on with a still of the place it last showed, as it is now"}
         onpointerdown={(e) => control(e, () => press("still"))}>Still</button
       >
     </div>
