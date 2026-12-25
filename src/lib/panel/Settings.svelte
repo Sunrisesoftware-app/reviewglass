@@ -1,11 +1,15 @@
 <script lang="ts">
-  // Settings tab. For now: the alert thresholds, and a way to see what an alert looks
-  // like without burning 75 % of a window to find out.
-  import { onMount } from "svelte";
+  // Settings tab: what is set once first (the Claude Code connection, the start, the
+  // glass, the alerts, Explain), then the measurements, folded, and About. The row of
+  // names at the top jumps to a section. Shared looks are .rg-page and its parts in
+  // theme.css.
+  import { onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import type { ExplainConfig, ExplainView } from "./types";
   import { explain, loadExplain } from "./explain.svelte";
+  import Icon from "$lib/Icon.svelte";
+  import Mark from "$lib/Mark.svelte";
   import StartWithWindows from "./StartWithWindows.svelte";
 
   type AlertConfig = { enabled: boolean; thresholds: number[] };
@@ -81,7 +85,7 @@
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   }
 
-  // See-through under the pointer (adr.rg.035): on/off (also the glass's ◐) and how much.
+  // See-through under the pointer (adr.rg.035): on/off (also a button on the glass's bar) and how much.
   let seeThrough = $state(true);
   let seePct = $state(45);
   // The widest glass Fit makes (adr.rg.036), percent of the screen width.
@@ -281,6 +285,8 @@
     connected: boolean;
   };
   let integ = $state<Integration | null>(null);
+  /** Asked once: the page waits for it, so its first section does not grow under the eye. */
+  let integAsked = $state(false);
   let integBusy = $state(false);
   let integError = $state<string | null>(null);
   let integDone = $state<string | null>(null);
@@ -290,6 +296,8 @@
       integ = await invoke<Integration>("integration_state");
     } catch {
       integ = null;
+    } finally {
+      integAsked = true;
     }
   }
   async function connect() {
@@ -324,16 +332,52 @@
     !!integ && !integ.connected && (integ.status_line.kind === "ours" || integ.hook || integ.collectors.some((c) => c.installed)),
   );
 
-  onMount(load);
+  /** Connected, but the user's own settings keep Claude Code from running it. */
+  const blocked = $derived(!!integ && integ.connected && (integ.disable_all_hooks || integ.managed_hooks_only));
+  /** What is in place, opened by itself only when something in it needs a look. */
+  const stale = $derived(!!integ && integ.collectors.some((c) => c.installed && c.shipped && !c.current));
+
+  // The jump row. The measurements are folded, and open when they are jumped to or while
+  // a recording runs.
+  const SECTIONS = [
+    { id: "claude-code", label: "Claude Code" },
+    { id: "start", label: "Start" },
+    { id: "glass", label: "Glass" },
+    { id: "alerts", label: "Alerts" },
+    { id: "explain", label: "Explain" },
+    { id: "measurements", label: "Measurements" },
+    { id: "about", label: "About" },
+  ];
+  let measuring = $state(false);
+  let page = $state<HTMLElement | null>(null);
+  async function jump(id: string) {
+    if (id === "measurements") measuring = true;
+    await tick();
+    const section = page?.querySelector<HTMLElement>(`#set-${id}`);
+    section?.scrollIntoView({ block: "start" });
+    section?.focus({ preventScroll: true });
+  }
+
+  onMount(async () => {
+    await load();
+    if (probe.on) measuring = true;
+  });
   onMount(() => void loadExplain());
   onMount(() => void loadAbout());
   onMount(() => void loadIntegration());
 </script>
 
-{#if !cfg}
-  <p class="state">Reading settings…</p>
+{#if !cfg || !integAsked}
+  <p class="reading">Reading settings…</p>
 {:else}
-  <section class="integration">
+<div class="rg-page" bind:this={page}>
+  <nav aria-label="Settings sections">
+    {#each SECTIONS as s (s.id)}
+      <button onclick={() => void jump(s.id)}>{s.label}</button>
+    {/each}
+  </nav>
+
+  <section id="set-claude-code" tabindex="-1">
     <h2>Claude Code</h2>
     <p class="help">
       ReviewGlass learns about your sessions from two small programs Claude Code runs: one
@@ -341,37 +385,51 @@
       (the live diff). They are set up in your Claude Code settings, and only here.
     </p>
     {#if !integ}
-      <p class="help">Reading the Claude Code settings…</p>
+      <p class="bad">The Claude Code settings could not be read.</p>
+      <div class="actions"><button class="rg-button" onclick={() => void loadIntegration()}>Refresh</button></div>
     {:else}
-      <p class="integ-state">
-        {#if integ.connected}
-          <span class="ok">● Connected</span>
-        {:else if partly}
-          <span class="warn">● Partly connected</span> — Connect completes it.
-        {:else}
-          <span class="muted">○ Not connected</span>
-        {/if}
-      </p>
-      <ul class="integ-list">
-        <li>
-          Status line:
-          {#if integ.status_line.kind === "ours"}
-            ReviewGlass's{#if integ.chained}, showing your own <code>{integ.remembered_status_line}</code>{/if}
-          {:else if integ.status_line.kind === "other"}
-            your own, <code>{integ.status_line.command}</code>
+      <!-- The state in a mark, a word and a sentence; the colour only repeats it. -->
+      <div class="link-state" class:good={integ.connected && !blocked} class:warn={partly || blocked} role="status">
+        <Icon name={blocked || partly ? "warn" : integ.connected ? "check" : "off"} />
+        <div>
+          {#if blocked}
+            <b>Connected, but held back by your settings</b>
+            <span>What holds it back is said below.</span>
+          {:else if integ.connected}
+            <b>Connected</b>
+            <span>Your sessions and their edits reach ReviewGlass.</span>
+          {:else if partly}
+            <b>Partly connected</b>
+            <span>Some of it is missing; Connect completes it.</span>
           {:else}
-            none
+            <b>Not connected</b>
+            <span>The quota, the figures and the live diff stay empty until you connect.</span>
           {/if}
-        </li>
-        <li>After-edit hook: {integ.hook ? "ReviewGlass's is in place" : "not set"}</li>
-        <li>
-          Programs in <code>{integ.bin_dir}</code>:
-          {#each integ.collectors as c, i (c.name)}
-            {i > 0 ? " · " : ""}<code>{c.name}</code>
-            {c.installed ? (c.current ? "current" : c.shipped ? "older than this ReviewGlass's" : "installed") : "not installed"}
-          {/each}
-        </li>
-      </ul>
+        </div>
+      </div>
+      <details open={!integ.connected || stale}>
+        <summary>What is set up</summary>
+        <ul>
+          <li>
+            Status line:
+            {#if integ.status_line.kind === "ours"}
+              ReviewGlass's{#if integ.chained}, showing your own <code>{integ.remembered_status_line}</code>{/if}
+            {:else if integ.status_line.kind === "other"}
+              your own, <code>{integ.status_line.command}</code>
+            {:else}
+              none
+            {/if}
+          </li>
+          <li>After-edit hook: {integ.hook ? "ReviewGlass's is in place" : "not set"}</li>
+          <li>
+            Programs in <code>{integ.bin_dir}</code>:
+            {#each integ.collectors as c, i (c.name)}
+              {i > 0 ? " · " : ""}<code>{c.name}</code>
+              {c.installed ? (c.current ? "current" : c.shipped ? "older than this ReviewGlass's" : "installed") : "not installed"}
+            {/each}
+          </li>
+        </ul>
+      </details>
 
       {#if integ.settings === "unreadable"}
         <p class="bad">
@@ -393,7 +451,7 @@
       {/if}
 
       {#if !integ.connected && integ.settings !== "unreadable"}
-        <div class="integ-plan">
+        <div class="plan">
           <p><b>Connect will:</b></p>
           <ol>
             <li>copy the two programs into <code>{integ.bin_dir}</code>;</li>
@@ -408,13 +466,13 @@
           </ol>
           {#if otherLine}
             <p class="help">You have a status line of your own, <code>{otherLine}</code>. Claude Code shows one:</p>
-            <label class="choice">
-              <input type="radio" bind:group={keepMine} value={true} /> Keep showing mine (ReviewGlass runs
-              it and reads the figures beside it)
+            <label class="rg-choice">
+              <input type="radio" bind:group={keepMine} value={true} />
+              <span><b>Keep showing mine</b>: ReviewGlass runs it and reads the figures beside it</span>
             </label>
-            <label class="choice">
-              <input type="radio" bind:group={keepMine} value={false} /> Show ReviewGlass's instead (mine
-              is remembered and comes back on Disconnect)
+            <label class="rg-choice">
+              <input type="radio" bind:group={keepMine} value={false} />
+              <span><b>Show ReviewGlass's instead</b>: mine is remembered and comes back on Disconnect</span>
             </label>
           {/if}
           <p class="help">
@@ -425,16 +483,16 @@
         </div>
       {/if}
 
-      <div class="test plain">
+      <div class="actions">
         {#if !integ.connected}
-          <button onclick={() => void connect()} disabled={integBusy || integ.settings === "unreadable"}>
+          <button class="rg-button primary" onclick={() => void connect()} disabled={integBusy || integ.settings === "unreadable"}>
             {integBusy ? "Connecting…" : "Connect"}
           </button>
         {/if}
         {#if integ.connected || partly}
-          <button onclick={() => void disconnect()} disabled={integBusy}>Disconnect</button>
+          <button class="rg-button" onclick={() => void disconnect()} disabled={integBusy}>Disconnect</button>
         {/if}
-        <button onclick={() => void loadIntegration()} disabled={integBusy}>Refresh</button>
+        <button class="rg-button" onclick={() => void loadIntegration()} disabled={integBusy}>Refresh</button>
       </div>
       {#if integ.connected || partly}
         <p class="help">
@@ -444,7 +502,7 @@
         </p>
       {/if}
       {#if integDone}
-        <p class="ok">{integDone}</p>
+        <p class="ok" role="status">{integDone}</p>
       {/if}
       {#if integError}
         <p class="bad">{integError}</p>
@@ -452,37 +510,37 @@
     {/if}
   </section>
 
-  <section>
-    <h2>Glass on / off</h2>
+  <section id="set-start" tabindex="-1"><StartWithWindows /></section>
+
+  <section id="set-glass" tabindex="-1">
+    <h2>Glass</h2>
+    <h3 class="first">Glass shortcut</h3>
     <p class="help">
-      The shortcut that switches the glass on (as it last was) and off, from any
-      application — the same as the <b>RG</b> mark on the dock. Modifiers and a key, e.g.
-      <code>Ctrl+Alt+G</code>, <code>Ctrl+Shift+Space</code>, <code>F9</code>. A combination
-      another application already holds cannot be taken, and the old one stays.
+      Switches the glass on (as it last was) and off, from any application, like the
+      <b>RG</b> button on the dock. Modifiers and a key, e.g. <code>Ctrl+Alt+G</code>,
+      <code>Ctrl+Shift+Space</code>, <code>F9</code>. A combination another application
+      already holds cannot be taken, and the old one stays.
     </p>
-    <div class="hotkey">
+    <div class="actions">
       <input
+        class="rg-field shortcut"
         type="text"
         value={hotkeyDraft}
-        aria-label="Glass on/off shortcut"
+        aria-label="Glass shortcut"
         spellcheck="false"
         oninput={(e) => (hotkeyDraft = e.currentTarget.value)}
         onkeydown={(e) => e.key === "Enter" && applyHotkey()}
       />
-      <button onclick={applyHotkey} disabled={hotkeyDraft.trim() === hotkey}>Apply</button>
+      <button class="rg-button" onclick={applyHotkey} disabled={hotkeyDraft.trim() === hotkey}>Apply</button>
       {#if hotkeySaved}
-        <span class="ok">Now {hotkey}.</span>
+        <span class="ok" role="status">Now {hotkey}.</span>
       {:else if hotkeyError}
-        <span class="bad">{hotkeyError}</span>
+        <span class="bad" role="alert">{hotkeyError}</span>
       {/if}
     </div>
-  </section>
 
-  <section><StartWithWindows /></section>
-
-  <section>
-    <h2>Glass</h2>
-    <label class="row">
+    <h3>See-through</h3>
+    <label class="rg-choice">
       <input
         type="checkbox"
         checked={seeThrough}
@@ -494,7 +552,8 @@
       With the pointer over the glass's picture, the screen behind it shows through, so a
       button, a menu or a window's corner under the glass is found by sight while the same
       place shows larger in the glass. The picture is solid again as soon as the pointer
-      leaves it. The glass's <b>◐</b> switches this too.
+      leaves it. The see-through button on the glass's bar, a half-filled circle, switches
+      this too.
     </p>
     <div class="range">
       <input
@@ -510,6 +569,7 @@
       />
       <span>{seePct} % shows through</span>
     </div>
+
     <h3>Widest glass with Fit</h3>
     <p class="help">
       Fit makes the glass the column's width times the zoom. A column wider than this keeps
@@ -531,7 +591,7 @@
     </div>
   </section>
 
-  <section>
+  <section id="set-alerts" tabindex="-1">
     <h2>Quota alerts</h2>
     <p class="help">
       A Windows notification when the account's 5-hour or 7-day window crosses a threshold.
@@ -540,7 +600,7 @@
       session.
     </p>
 
-    <label class="row">
+    <label class="rg-choice">
       <input
         type="checkbox"
         checked={cfg.enabled}
@@ -550,10 +610,11 @@
       <span>Notify me when a window crosses a threshold</span>
     </label>
 
-    <div class="thresholds" class:off={!cfg.enabled}>
+    <div class="actions">
       {#each cfg.thresholds as t, i (i)}
         <div class="threshold">
           <input
+            class="rg-field"
             type="number"
             min="1"
             max="99"
@@ -563,26 +624,26 @@
             aria-label="Threshold {i + 1}, percent"
             onchange={(e) => setThreshold(i, Number(e.currentTarget.value))}
           />
-          <span class="unit">%</span>
+          %
           <button
-            class="remove"
+            class="rg-tool"
             title="Remove this threshold"
             aria-label="Remove threshold {t}%"
             disabled={saving}
-            onclick={() => removeThreshold(i)}>✕</button
+            onclick={() => removeThreshold(i)}><Icon name="close" /></button
           >
         </div>
       {/each}
-      <button class="add" disabled={saving || cfg.thresholds.length >= 6} onclick={addThreshold}>
-        + Add a threshold
+      <button class="rg-button" disabled={saving || cfg.thresholds.length >= 6} onclick={addThreshold}>
+        Add a threshold
       </button>
     </div>
     {#if cfg.thresholds.length === 0}
       <p class="help">No thresholds: nothing will fire. Add one, or turn alerts off to say so.</p>
     {/if}
 
-    <div class="test">
-      <button onclick={test}>Show a test notification</button>
+    <div class="actions">
+      <button class="rg-button" onclick={test}>Show a test notification</button>
       {#if testResult === "sent"}
         <span class="ok">Sent. If nothing appeared, check Windows notification settings for ReviewGlass.</span>
       {:else if testResult === "failed"}
@@ -591,8 +652,8 @@
     </div>
   </section>
 
-  <section>
-    <h2>Explain (novice mode)</h2>
+  <section id="set-explain" tabindex="-1">
+    <h2>Explain</h2>
     <p class="help">
       A plain-language explanation of one change, from an <b>Explain</b> button on that change
       in the Diff tab. Off unless you choose a backend: nothing is sent anywhere before that.
@@ -603,16 +664,16 @@
     {#if !ex}
       <p class="help">{explain.error ? `The core is not answering: ${explain.error}` : "Reading…"}</p>
     {:else}
-      <div class="choice" role="radiogroup" aria-label="Explain backend">
-        <label class="row">
+      <div role="radiogroup" aria-label="Explain backend">
+        <label class="rg-choice">
           <input type="radio" name="ex-backend" checked={ex.config.backend === "off"} onchange={() => saveExplain({ backend: "off" })} />
           <span><b>Off</b> — no Explain buttons, nothing sent</span>
         </label>
-        <label class="row">
+        <label class="rg-choice">
           <input type="radio" name="ex-backend" checked={ex.config.backend === "local"} onchange={() => saveExplain({ backend: "local" })} />
           <span><b>Local</b> — a model server on this machine; nothing leaves the machine</span>
         </label>
-        <label class="row">
+        <label class="rg-choice">
           <input type="radio" name="ex-backend" checked={ex.config.backend === "remote"} onchange={() => saveExplain({ backend: "remote" })} />
           <span><b>Remote</b> — {ex.remote_service} with your own API key; the change leaves the machine</span>
         </label>
@@ -621,23 +682,23 @@
       {#if ex.config.backend === "local"}
         <div class="fields">
           <label>Host
-            <input type="text" value={ex.config.local_host} spellcheck="false"
+            <input class="rg-field" type="text" value={ex.config.local_host} spellcheck="false"
               onchange={(e) => saveExplain({ local_host: e.currentTarget.value.trim() })} />
           </label>
           <label>Port
-            <input type="number" min="1" max="65535" value={ex.config.local_port}
+            <input class="rg-field" type="number" min="1" max="65535" value={ex.config.local_port}
               onchange={(e) => saveExplain({ local_port: Number(e.currentTarget.value) })} />
           </label>
           <label>Model
-            <input type="text" value={ex.config.local_model} placeholder="e.g. llama3.1" spellcheck="false"
+            <input class="rg-field" type="text" value={ex.config.local_model} placeholder="e.g. llama3.1" spellcheck="false"
               onchange={(e) => saveExplain({ local_model: e.currentTarget.value.trim() })} />
           </label>
         </div>
         <p class="help">
           Loopback only (127.0.0.1, ::1 or localhost). Known to work: {ex.local_servers}.
         </p>
-        <div class="test">
-          <button onclick={checkLocal} disabled={checking}>{checking ? "Checking…" : "Check the local server"}</button>
+        <div class="actions">
+          <button class="rg-button" onclick={checkLocal} disabled={checking}>{checking ? "Checking…" : "Check the local server"}</button>
           {#if localCheck}
             <span class={localCheck.ok ? "ok" : "bad"}>{localCheck.text}</span>
           {/if}
@@ -645,19 +706,19 @@
       {:else if ex.config.backend === "remote"}
         <div class="fields">
           <label>Model
-            <input type="text" value={ex.config.remote_model ?? ""} placeholder={ex.remote_default_model} spellcheck="false"
+            <input class="rg-field" type="text" value={ex.config.remote_model ?? ""} placeholder={ex.remote_default_model} spellcheck="false"
               onchange={(e) => saveExplain({ remote_model: e.currentTarget.value.trim() || null })} />
           </label>
         </div>
-        <div class="key">
+        <div class="actions">
           {#if ex.key_stored}
             <span class="ok">A key is stored in Windows Credential Manager.</span>
-            <button onclick={clearKey}>Remove the key</button>
+            <button class="rg-button" onclick={clearKey}>Remove the key</button>
           {:else}
-            <input type="password" autocomplete="off" spellcheck="false" placeholder="Your API key"
+            <input class="rg-field" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key"
               aria-label="Your API key" value={keyDraft} oninput={(e) => (keyDraft = e.currentTarget.value)}
               onkeydown={(e) => e.key === "Enter" && keyDraft.trim() && storeKey()} />
-            <button onclick={storeKey} disabled={!keyDraft.trim()}>Store the key</button>
+            <button class="rg-button" onclick={storeKey} disabled={!keyDraft.trim()}>Store the key</button>
           {/if}
         </div>
         <p class="help">
@@ -665,7 +726,7 @@
           not to a log, and it is never shown again here. The first explanation shows exactly
           what will be sent and waits for your yes.
           {#if ex.config.remote_confirmed}
-            You have accepted that. <button class="link" onclick={resetConfirmation}>Show it again before the next one</button>
+            You have accepted that. <button class="rg-link" onclick={resetConfirmation}>Show it again before the next one</button>
           {/if}
         </p>
       {/if}
@@ -673,7 +734,7 @@
       {#if ex.config.backend !== "off"}
         <div class="fields">
           <label>Language
-            <select value={ex.config.language} onchange={(e) => saveExplain({ language: e.currentTarget.value })}>
+            <select class="rg-field" value={ex.config.language} onchange={(e) => saveExplain({ language: e.currentTarget.value })}>
               <option value="auto">The system's ({navigator.language})</option>
               <option value="en">English</option>
               <option value="fi">Suomi</option>
@@ -693,8 +754,13 @@
     {/if}
   </section>
 
-  <section>
-    <h2>Measurements</h2>
+  <section id="set-measurements" tabindex="-1">
+    <details class="fold" bind:open={measuring}>
+      <summary>
+        <h2>Measurements</h2>
+        <span class="help">for finding faults: the stall log, a recorder of other applications</span>
+        {#if probe.on}<span class="live"><span class="dot" aria-hidden="true"></span> Recording</span>{/if}
+      </summary>
     <h3>Stall log</h3>
     <p class="help">
       Always on. When the glass's picture waits — the screen's frame arrives late, the copy
@@ -708,9 +774,9 @@
         <code>{stall.path}</code> · {stall.notes} {stall.notes === 1 ? "line" : "lines"} since
         ReviewGlass started
       </p>
-      <div class="test plain">
-        <button onclick={() => void showStall()}>Show in folder</button>
-        <button onclick={() => void loadStall()}>Refresh</button>
+      <div class="actions">
+        <button class="rg-button" onclick={() => void showStall()}>Show in folder</button>
+        <button class="rg-button" onclick={() => void loadStall()}>Refresh</button>
       </div>
     {:else}
       <p class="help">No home folder to write the log to; the stall log is off.</p>
@@ -727,14 +793,14 @@
       recorded. Each recording is its own file under <code>~/.reviewglass/measurements</code>;
       it stops with Stop, with the app, or by itself after eight hours or 2000 clicks.
     </p>
-    <div class="record">
+    <div class="actions">
       {#if probe.on}
-        <button class="stop" onclick={() => setProbe(false)} aria-label="Stop recording other applications">
+        <button class="rg-button icon" onclick={() => setProbe(false)} aria-label="Stop recording other applications">
           <span class="square" aria-hidden="true"></span> Stop
         </button>
         <span class="live"><span class="dot" aria-hidden="true"></span> Recording {mmss(probeElapsed)} · {probe.clicks} {probe.clicks === 1 ? "click" : "clicks"}</span>
       {:else}
-        <button class="rec" onclick={() => setProbe(true)} aria-label="Start recording other applications">
+        <button class="rg-button icon" onclick={() => setProbe(true)} aria-label="Start recording other applications">
           <span class="dot" aria-hidden="true"></span> Record
         </button>
       {/if}
@@ -742,7 +808,7 @@
     <p class="help">
       {#if probe.path}
         {probe.on ? "Writing to" : "Last recording:"} <code>{probe.path}</code>
-        <button class="link" onclick={() => void showProbe()}>Show in folder</button>
+        <button class="rg-link" onclick={() => void showProbe()}>Show in folder</button>
       {:else}
         No recording yet.
       {/if}
@@ -750,301 +816,235 @@
     {#if probeError}
       <p class="bad">{probeError}</p>
     {/if}
+    </details>
   </section>
 
-  <section>
+  <section id="set-about" tabindex="-1">
     <h2>About</h2>
-    {#if about}
-      <p class="about-line">
-        <b>ReviewGlass {about.version}</b>
-        <span class="help" title="The commit this build was made from; a + means uncommitted changes">build {about.commit}</span>
-      </p>
-    {/if}
+    <div class="about">
+      <span class="mark"><Mark /></span>
+      <div>
+        <b>ReviewGlass{about ? ` ${about.version}` : ""}</b>
+        {#if about}
+          <span class="help" title="The commit this build was made from; a + means uncommitted changes">build {about.commit}</span>
+        {/if}
+      </div>
+    </div>
     <p class="help">
       ReviewGlass never checks for updates itself and sends nothing about itself anywhere.
       New versions are published on GitHub: download the installer and run it over this
       one. Your settings and your Claude Code connection stay as they are.
     </p>
-    <div class="test plain">
-      <button onclick={() => void openReleases()} title={about?.releases_url ?? ""}>Open the releases page</button>
+    <div class="actions">
+      <button class="rg-button" onclick={() => void openReleases()} title={about?.releases_url ?? ""}>Open the releases page</button>
     </div>
     {#if aboutError}
       <p class="bad">{aboutError}</p>
     {/if}
   </section>
+</div>
 {/if}
 
 <style>
+  .reading {
+    color: var(--muted);
+  }
+
+  /* The jump row stays in sight while the page scrolls under it. */
+  nav {
+    position: sticky;
+    top: calc(-1 * var(--s3)); /* over the drawer's own padding */
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 2px;
+    margin: calc(-1 * var(--s3)) calc(-1 * var(--s3)) var(--s3);
+    padding: var(--s1);
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  nav button {
+    height: 28px;
+    padding: 0 var(--s2);
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
+  nav button:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+  /* Two rows of names would cover too much of a small drawer: there it scrolls away. */
+  @container (max-width: 560px) {
+    nav {
+      position: static;
+    }
+    section {
+      scroll-margin-top: var(--s2);
+    }
+  }
+
+  section {
+    scroll-margin-top: 48px;
+    outline: none;
+  }
   section + section {
-    margin-top: 22px;
+    margin-top: 20px;
+    padding-top: var(--s4);
+    border-top: 1px solid var(--line);
+  }
+  h3.first {
+    margin-top: var(--s2);
+  }
+
+  .link-state {
+    display: flex;
+    gap: var(--s2);
+    max-width: 76ch;
+    box-sizing: border-box;
+    margin: var(--s2) 0;
+    padding: var(--s2) var(--s3);
+    border: 1px solid var(--control);
+    border-left-width: 4px;
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+  .link-state.good {
+    border-color: var(--good);
+  }
+  .link-state.warn {
+    border-color: var(--warn);
+  }
+  .link-state.good > :global(svg) {
+    color: var(--good);
+  }
+  .link-state.warn > :global(svg) {
+    color: var(--warn);
+  }
+  .link-state > :global(svg) {
+    width: 20px;
+    height: 20px;
+  }
+  .link-state b {
+    display: block;
+  }
+
+  summary {
+    min-height: 28px;
+    align-content: center;
+    cursor: pointer;
+  }
+  .fold > summary > h2 {
+    display: inline;
+    margin-right: var(--s2);
+  }
+  ul,
+  ol {
+    max-width: 76ch;
+    margin: var(--s1) 0 var(--s2);
+    padding-left: 20px;
+  }
+  ul {
+    color: var(--muted);
+  }
+  .plan {
+    max-width: 76ch;
+    box-sizing: border-box;
+    margin: var(--s2) 0;
+    padding: var(--s2) var(--s3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--raised);
+  }
+
+  .shortcut {
+    width: 14em;
   }
   .range {
     display: flex;
     align-items: center;
-    gap: 8px;
-  }
-  .hotkey {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .hotkey input {
-    width: 14em;
-    font: inherit;
-    padding: 3px 6px;
-  }
-  h2 {
-    margin: 0 0 4px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .test.plain {
-    padding-top: 0;
-    border-top: none;
-    margin-bottom: 12px;
-  }
-  h3 {
-    margin: 12px 0 4px;
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .help {
-    margin: 0 0 12px;
-    max-width: 60ch;
-    color: var(--muted);
-  }
-  .integ-state {
-    margin: 0 0 6px;
-    font-weight: 600;
-  }
-  .integ-state .warn {
-    color: var(--warn);
-  }
-  .integ-state .muted {
-    color: var(--muted);
-  }
-  .integ-list {
-    margin: 0 0 10px;
-    padding-left: 18px;
-    color: var(--muted);
-    max-width: 60ch;
-  }
-  .integ-list li {
-    margin: 2px 0;
-  }
-  .integ-list code,
-  .integ-plan code {
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--line);
-    word-break: break-all;
-  }
-  .integ-plan {
-    margin: 0 0 10px;
-    padding: 8px 12px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--raised);
-    max-width: 60ch;
-  }
-  .integ-plan p,
-  .integ-plan ol {
-    margin: 4px 0;
-  }
-  .integ-plan ol {
-    padding-left: 20px;
-  }
-  .choice {
-    display: flex;
-    gap: 6px;
-    align-items: baseline;
-    margin: 4px 0;
-  }
-  .about-line {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    margin: 0 0 8px;
-  }
-  .about-line .help {
-    margin: 0;
+    gap: var(--s3);
     font-variant-numeric: tabular-nums;
   }
-  .help code {
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--line);
+  .range input {
+    width: 220px;
+    height: 28px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
   }
-  .state {
-    color: var(--muted);
+  .threshold {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    margin-right: var(--s2);
   }
-  .choice {
-    display: grid;
-    gap: 4px;
-    margin: 4px 0 8px;
+  .threshold input {
+    width: 4.6em;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
+
   .fields {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 14px;
-    margin: 6px 0;
+    gap: var(--s2) var(--s3);
+    margin: var(--s2) 0;
   }
   .fields label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
+    display: grid;
     color: var(--muted);
   }
   .fields input[type="text"] {
     width: 16em;
   }
   .fields input[type="number"] {
-    width: 6em;
+    width: 7em;
   }
-  .key {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin: 6px 0;
-  }
-  .key input {
+  input[type="password"] {
     width: 22em;
   }
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    text-decoration: underline;
-    cursor: pointer;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .thresholds {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 14px;
-    transition: opacity 120ms;
-  }
-  .thresholds.off {
-    opacity: 0.45;
-  }
-  .threshold {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px 4px 2px 6px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--raised);
-  }
-  .threshold input {
-    width: 3.2em;
-    border: 0;
-    background: transparent;
-    color: var(--fg);
-    font: inherit;
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-  .unit {
-    color: var(--muted);
-  }
-  .remove {
-    margin-left: 4px;
-    border: 0;
-    border-radius: 4px;
-    padding: 0 5px;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .remove:hover {
-    background: var(--line);
-    color: var(--fg);
-  }
-  .add,
-  .test button {
-    padding: 4px 10px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--raised);
-    color: var(--fg);
-    font: inherit;
-    cursor: pointer;
-  }
-  .add:hover,
-  .test button:hover {
-    border-color: var(--accent);
-  }
-  .add:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .test {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-  }
-  .ok {
-    color: var(--muted);
-  }
-  .bad {
-    color: var(--bad);
-  }
-  .record {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 10px;
-  }
-  .record button {
+
+  .icon {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 5px 12px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--raised);
-    color: var(--fg);
-    font: inherit;
-    cursor: pointer;
+    gap: var(--s2);
   }
-  .record button:hover {
-    border-color: var(--accent);
-  }
-  .dot {
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: #d23b3b;
-  }
+  .dot,
   .square {
     display: inline-block;
     width: 10px;
     height: 10px;
+    border-radius: 50%;
+    background: var(--bad);
+  }
+  .square {
     border-radius: 2px;
     background: var(--fg);
   }
   .live {
-    color: #d23b3b;
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    color: var(--bad);
     font-variant-numeric: tabular-nums;
+  }
+
+  .about {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    margin: var(--s2) 0;
+  }
+  .about b {
+    display: block;
+    font-size: var(--text-title);
+  }
+  .mark {
+    width: 56px;
+    height: 56px;
   }
 </style>

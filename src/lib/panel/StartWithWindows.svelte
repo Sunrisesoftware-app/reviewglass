@@ -61,7 +61,7 @@
 <svelte:window onfocus={() => void load()} />
 
 <h2>Start with Windows</h2>
-<label class="row">
+<label class="rg-choice">
   <input
     type="checkbox"
     checked={auto !== null && auto.kind !== "off"}
@@ -95,67 +95,25 @@
   {#if auto.kind === "other-copy" || auto.off_in_windows}
     <div class="actions">
       {#if auto.kind === "other-copy"}
-        <button onclick={() => void set(true)} disabled={busy}>Use this copy</button>
+        <button class="rg-button" onclick={() => void set(true)} disabled={busy}>Use this copy</button>
       {/if}
       {#if auto.off_in_windows}
-        <button onclick={() => void openWindowsSettings()}>Open Windows' Startup apps</button>
+        <button class="rg-button" onclick={() => void openWindowsSettings()}>Open Windows' Startup apps</button>
       {/if}
     </div>
   {/if}
 {:else if !error}
-  <p class="now">Reading Windows' startup list…</p>
+  <p class="help">Reading Windows' startup list…</p>
 {/if}
 {#if error}
   <p class="bad">{error}</p>
 {/if}
 
 <style>
-  /* The neighbouring sections' look (Settings.svelte); Svelte scopes styles per file. */
-  h2 {
-    margin: 0 0 4px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .help,
   .now {
-    margin: 0 0 12px;
-    max-width: 60ch;
     color: var(--muted);
   }
   .now b {
     color: var(--fg);
-  }
-  code {
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--line);
-    word-break: break-all;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-  .actions button {
-    padding: 4px 10px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--raised);
-    color: var(--fg);
-    font: inherit;
-    cursor: pointer;
-  }
-  .actions button:hover {
-    border-color: var(--accent);
-  }
-  .bad {
-    color: var(--bad);
   }
 </style>
