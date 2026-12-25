@@ -22,6 +22,8 @@
 //! - `uia`: a UI Automation read on the frame thread that took long;
 //! - `covered`: a window of another application over the box held the picture, and for
 //!   how long;
+//! - `capture`: the screen capture did not stop in time, or ended by itself and was
+//!   started again;
 //! - `js-*`: the glass page's side, sent over `stall_note`: a frame poll's round trip, a
 //!   timer that fired late (the page was busy), a slow draw, a long task;
 //! - `minute`: one summary a minute while the glass is shown, from each side.
