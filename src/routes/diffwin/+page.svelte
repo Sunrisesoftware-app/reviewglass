@@ -199,6 +199,15 @@
       display: none;
     }
   }
+  @media (max-width: 300px) {
+    header {
+      gap: 0;
+      padding: 0 4px;
+    }
+    .title {
+      min-width: 0;
+    }
+  }
   .sides {
     display: flex;
     gap: 2px;

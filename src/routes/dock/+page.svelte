@@ -572,6 +572,15 @@
       padding: 0 5px;
     }
   }
+  /* At 200 % the way out still has to be inside the window. */
+  @container (max-width: 260px) {
+    .strip .name {
+      margin: 0;
+    }
+    .strip :global(.rg-tool) {
+      padding: 0 2px;
+    }
+  }
 
   /* The drawer: the panel under (or over) the strip. */
   .drawer {
