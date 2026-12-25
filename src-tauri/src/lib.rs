@@ -224,6 +224,11 @@ pub fn run() {
                 eprintln!("reviewglass: hotkeys not registered: {e}");
             }
             autostart::note_start();
+            let store = app.state::<config::Store>();
+            if !store.dropped().is_empty() {
+                let names = store.dropped().join(",");
+                stall::note("config", format!("unreadable, now at defaults: {names}"));
+            }
             panel::spawn_usage_loop(app.handle().clone());
             spawn_integration_check(app.handle().clone());
             glass::spawn_lens_rider(app.handle().clone());
