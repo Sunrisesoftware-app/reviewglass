@@ -11,13 +11,15 @@
 //!   while it does not): loaded again too;
 //! - the browser process, which every page shares, ended: all the webviews are closed
 //!   with it and no reload can bring them back. The app starts itself again, with the
-//!   strip in its corner and the glass hidden, as at every start;
+//!   strip in its corner and the glass hidden, as at every start, or says that it will
+//!   not;
 //! - any other process (the GPU's, a utility's): WebView2 starts it again by itself. A
 //!   line, nothing more.
 //!
-//! No loop: a page is reloaded at most `RELOADS_MAX` times a minute and then left, and an
-//! app younger than `RESTART_MIN_AGE` does not restart itself. Every failure and every
-//! step is a `webview` line in the stall log.
+//! No loop: a page is reloaded at most `RELOADS_MAX` times a minute and then left, and
+//! the app restarts itself at most `RESTARTS_MAX` times in `RESTARTS_IN`. The restarts
+//! are counted in a file, since the count must outlive the process. Every failure and
+//! every step is a `webview` line in the stall log.
 //!
 //! What a page shows after a reload comes from the core, as at its first load: its
 //! state command answers with what is so now (the drawer open, the glass shown, the
@@ -27,8 +29,9 @@
 //! kept for it by `Engine::recycle`.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -46,9 +49,10 @@ const HUNG_GAP: Duration = Duration::from_secs(30);
 /// Before the app restarts itself. Windows ending the session, and the Start Menu's Stop
 /// ReviewGlass, end the web processes too, a moment before the app itself.
 const RESTART_WAIT: Duration = Duration::from_secs(2);
-/// An app that lost its browser process sooner than this after its start is left alone:
-/// started again it would most likely lose it again.
-const RESTART_MIN_AGE: Duration = Duration::from_secs(120);
+/// The app restarts itself at most this often in `RESTARTS_IN`: a browser process that
+/// keeps dying would take it round for ever.
+const RESTARTS_MAX: usize = 3;
+const RESTARTS_IN: Duration = Duration::from_secs(30 * 60);
 /// When the rider repeats the pages' events after a reload, each after the one before:
 /// the page listens from some moment after its load, which nothing announces.
 const RESEND_AFTER: [Duration; 3] = [
@@ -121,7 +125,6 @@ static PAGES: Mutex<Option<HashMap<String, Page>>> = Mutex::new(None);
 static RESENDS: AtomicU64 = AtomicU64::new(0);
 static WATCHED: AtomicUsize = AtomicUsize::new(0);
 static BROWSER_ENDED: AtomicBool = AtomicBool::new(false);
-static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Moves when the pages' events are to be sent again (a page was reloaded).
 pub fn resends() -> u64 {
@@ -130,7 +133,6 @@ pub fn resends() -> u64 {
 
 /// Watch the windows of tauri.conf.json. Call from `setup`, on the main thread.
 pub fn watch_all(app: &AppHandle) {
-    *STARTED.lock() = Some(Instant::now());
     let windows = app.webview_windows();
     for w in windows.values() {
         watch(w);
@@ -288,20 +290,94 @@ async fn restart(app: AppHandle) {
     if crate::shutting_down() || session_ending() {
         return;
     }
-    let age = (*STARTED.lock()).map(|t| t.elapsed()).unwrap_or_default();
-    if !may_restart(age) {
-        crate::stall::note(
-            "webview",
-            format!("not restarting: started {} s ago", age.as_secs()),
-        );
-        return;
+    match spend_restart(restarts_path().as_deref(), now_ms()) {
+        Ok(n) => {
+            crate::stall::note(
+                "webview",
+                format!("restarting ReviewGlass ({n} of {RESTARTS_MAX})"),
+            );
+            app.request_restart();
+        }
+        Err(why) => {
+            crate::stall::note("webview", format!("not restarting: {why}"));
+            say_stopped(&app);
+        }
     }
-    crate::stall::note("webview", "restarting ReviewGlass");
-    app.request_restart();
 }
 
-fn may_restart(age: Duration) -> bool {
-    age >= RESTART_MIN_AGE
+/// The windows are dead and stay so. The tray and Windows' own notifications need no
+/// webview, so they can still say it, and what to do: a start alone would only bring this
+/// copy forward, so it is quit first.
+fn say_stopped(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("reviewglass") {
+        // At most 127 characters: Windows cuts a longer one.
+        let _ = tray.set_tooltip(Some(
+            "ReviewGlass's windows have stopped. Right-click, Quit ReviewGlass, then start it again.",
+        ));
+    }
+    crate::panel::toast(
+        app,
+        "ReviewGlass's windows have stopped",
+        "Right-click its tray icon and choose Quit ReviewGlass, then start it again from the Start Menu.",
+    );
+}
+
+/// The times of the app's own restarts, epoch milliseconds. Beside the stall log, never
+/// under AppData (adr.rg.019).
+fn restarts_path() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join(".reviewglass").join("restarts.json"))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The recorded restarts that count at `now`. One from the future (the clock was set
+/// back) does not: it could hold the budget for as long as the clock was wrong.
+fn recent(now: u64, recorded: &[u64]) -> Vec<u64> {
+    let counts = |t: &u64| {
+        now.checked_sub(*t)
+            .is_some_and(|age| age < RESTARTS_IN.as_millis() as u64)
+    };
+    recorded.iter().copied().filter(counts).collect()
+}
+
+/// Whether the budget has a restart left at `now`; if so, the record with it added.
+fn with_restart(now: u64, recorded: &[u64]) -> Option<Vec<u64>> {
+    let mut times = recent(now, recorded);
+    (times.len() < RESTARTS_MAX).then(|| {
+        times.push(now);
+        times
+    })
+}
+
+/// Take one restart from the budget: how many it makes, or why there is none. A restart
+/// that cannot be recorded is not made, because nothing would stop the next.
+fn spend_restart(path: Option<&Path>, now: u64) -> Result<usize, String> {
+    let path = path.ok_or("no profile folder to count restarts in")?;
+    let times = with_restart(now, &read_restarts(path)).ok_or_else(|| {
+        format!(
+            "restarted {RESTARTS_MAX} times in {} min already",
+            RESTARTS_IN.as_secs() / 60
+        )
+    })?;
+    let bytes = serde_json::to_vec(&times).map_err(|e| e.to_string())?;
+    crate::spool::write_atomic(path, &bytes)
+        .map_err(|e| format!("the restart could not be recorded: {e}"))?;
+    Ok(times.len())
+}
+
+/// Missing or corrupt, the record is empty; an entry that is no time is passed over.
+fn read_restarts(path: &Path) -> Vec<u64> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(serde_json::Value::as_u64)
+        .collect()
 }
 
 /// Windows is ending the session: nothing is started again.
@@ -381,9 +457,51 @@ mod tests {
         assert!(p.reloads.is_empty());
     }
 
+    const MIN: u64 = 60_000;
+    const NOW: u64 = 1_800_000_000_000;
+
     #[test]
-    fn an_app_that_just_started_does_not_restart_itself() {
-        assert!(!may_restart(s(5)));
-        assert!(may_restart(s(3600)));
+    fn a_fourth_restart_in_half_an_hour_is_refused() {
+        let mut recorded = Vec::new();
+        for i in 0..3 {
+            recorded = with_restart(NOW + i * 5 * MIN, &recorded).expect("in budget");
+        }
+        assert_eq!(recorded, [NOW, NOW + 5 * MIN, NOW + 10 * MIN]);
+        assert_eq!(with_restart(NOW + 15 * MIN, &recorded), None);
+        assert_eq!(with_restart(NOW + 30 * MIN - 1, &recorded), None);
+        // The first is half an hour old: it is forgotten, and one more is due.
+        assert_eq!(
+            with_restart(NOW + 30 * MIN, &recorded),
+            Some(vec![NOW + 5 * MIN, NOW + 10 * MIN, NOW + 30 * MIN])
+        );
+    }
+
+    #[test]
+    fn restarts_far_apart_or_from_the_future_do_not_count() {
+        let recorded = [NOW - 300 * MIN, NOW - 90 * MIN, NOW - 31 * MIN];
+        assert_eq!(with_restart(NOW, &recorded), Some(vec![NOW]));
+        assert_eq!(with_restart(NOW, &[NOW + MIN; 3]), Some(vec![NOW]));
+    }
+
+    #[test]
+    fn the_restart_budget_outlives_the_process_and_a_corrupt_record() {
+        let d = std::env::temp_dir().join(format!("reviewglass-restarts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let f = d.join("restarts.json");
+        // The folder and the file are made by the first restart.
+        assert_eq!(spend_restart(Some(&f), NOW), Ok(1));
+        assert_eq!(spend_restart(Some(&f), NOW + 1), Ok(2));
+        assert_eq!(spend_restart(Some(&f), NOW + 2), Ok(3));
+        assert!(spend_restart(Some(&f), NOW + 3).is_err());
+        assert_eq!(read_restarts(&f), [NOW, NOW + 1, NOW + 2]);
+        for corrupt in ["", "{not json", r#"{"a":1}"#] {
+            std::fs::write(&f, corrupt).unwrap();
+            assert_eq!(spend_restart(Some(&f), NOW), Ok(1), "{corrupt:?}");
+        }
+        std::fs::write(&f, format!(r#"["x", null, -4, {NOW}]"#)).unwrap();
+        assert_eq!(read_restarts(&f), [NOW]);
+        // Nowhere to count: no restart.
+        assert!(spend_restart(None, NOW).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

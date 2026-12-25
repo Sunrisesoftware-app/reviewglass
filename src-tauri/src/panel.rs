@@ -103,7 +103,7 @@ pub fn spawn_usage_loop(app: AppHandle) {
         .expect("usage loop thread");
 }
 
-fn toast(app: &AppHandle, title: &str, body: &str) {
+pub(crate) fn toast(app: &AppHandle, title: &str, body: &str) {
     // A failed toast is not worth more than a line on stderr: the gauge in the panel
     // carries the same state, and the notifier has already marked the threshold fired,
     // so it will not retry and will not nag.
