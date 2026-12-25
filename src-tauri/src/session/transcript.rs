@@ -9,12 +9,12 @@
 //! is frequently half-written, so a line that does not parse is skipped rather than
 //! treated as the end of the data.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -80,20 +80,90 @@ pub struct TranscriptFacts {
     pub title: Option<String>,
 }
 
-/// Read the tail of one transcript. `None` when the file yields no session id at all,
-/// which is the "unreadable" failure mode: the session is absent from the panel rather
-/// than shown with empty fields.
-pub fn read_facts(path: &Path) -> Option<TranscriptFacts> {
-    let meta = fs::metadata(path).ok()?;
-    let modified_ms = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+/// What a transcript looked like when it was read. A transcript only grows, so a write
+/// too soon after the last one to move the clock still moves the length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: SystemTime,
+    len: u64,
+}
 
+struct Cached {
+    stamp: Stamp,
+    /// The tail as it was read, before a title seen earlier is filled in.
+    facts: TranscriptFacts,
+    used: Instant,
+}
+
+/// Transcripts already read, by path. The Sessions table asks for every live one every
+/// two seconds and the dormant lookups for three days' worth; one that has not changed
+/// costs a `metadata` call, not 256 KB of JSON.
+fn cache() -> &'static Mutex<HashMap<PathBuf, Cached>> {
+    static C: OnceLock<Mutex<HashMap<PathBuf, Cached>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// How long a transcript nobody asks for stays in the cache.
+const CACHE_UNUSED: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Swept at every insert, so the cache holds only what was asked for within a day.
+fn forget_unused(cache: &mut HashMap<PathBuf, Cached>, now: Instant) {
+    cache.retain(|_, c| now.saturating_duration_since(c.used) < CACHE_UNUSED);
+}
+
+/// What the tail of one transcript says, read again only when the file has changed.
+/// `None` when the file cannot be read: the session is absent from the panel rather than
+/// shown with empty fields.
+pub fn read_facts(path: &Path) -> Option<TranscriptFacts> {
+    // Asked of the file, not of a directory listing: NTFS lets a listing lag behind a
+    // file somebody holds open. And asked before the read: what is written in between is
+    // at worst read twice, never missed.
+    let meta = fs::metadata(path).ok()?;
+    let stamp = Stamp {
+        modified: meta.modified().ok()?,
+        len: meta.len(),
+    };
+    let now = Instant::now();
+    let kept = cache()
+        .lock()
+        .get_mut(path)
+        .filter(|c| c.stamp == stamp)
+        .map(|c| {
+            c.used = now;
+            c.facts.clone()
+        });
+    let mut facts = match kept {
+        Some(f) => f,
+        None => {
+            // Not under the lock: a tail takes milliseconds.
+            let facts = read_tail(path, stamp)?;
+            let mut cache = cache().lock();
+            forget_unused(&mut cache, now);
+            cache.insert(
+                path.to_path_buf(),
+                Cached {
+                    stamp,
+                    facts: facts.clone(),
+                    used: now,
+                },
+            );
+            facts
+        }
+    };
+    let mut known = titles().lock();
+    match &facts.title {
+        Some(t) => {
+            known.insert(facts.session_id.clone(), t.clone());
+        }
+        None => facts.title = known.get(&facts.session_id).cloned(),
+    }
+    Some(facts)
+}
+
+/// Read and parse the tail of one transcript.
+fn read_tail(path: &Path, stamp: Stamp) -> Option<TranscriptFacts> {
     let mut file = File::open(path).ok()?;
-    let len = meta.len();
+    let len = stamp.len;
     let from = len.saturating_sub(TAIL_BYTES);
     if from > 0 {
         file.seek(SeekFrom::Start(from)).ok()?;
@@ -114,7 +184,7 @@ pub fn read_facts(path: &Path) -> Option<TranscriptFacts> {
         surface: Surface::Unknown,
         cwd: None,
         version: None,
-        modified_ms,
+        modified_ms: epoch_ms(stamp.modified).unwrap_or(0),
         assistant_messages: 0,
         title: None,
     };
@@ -153,13 +223,6 @@ pub fn read_facts(path: &Path) -> Option<TranscriptFacts> {
         // visible rather than dropping it for want of a field.
         facts.session_id = path.file_stem()?.to_string_lossy().into_owned();
     }
-    let mut known = titles().lock();
-    match &facts.title {
-        Some(t) => {
-            known.insert(facts.session_id.clone(), t.clone());
-        }
-        None => facts.title = known.get(&facts.session_id).cloned(),
-    }
     Some(facts)
 }
 
@@ -170,10 +233,13 @@ pub fn read_facts(path: &Path) -> Option<TranscriptFacts> {
 /// every old session's subagent folder keeps the two-second scan cheap.
 const SUBAGENT_LOOKBACK: Duration = Duration::from_secs(12 * 60 * 60);
 
-fn modified_ms(meta: &fs::Metadata) -> Option<u64> {
-    meta.modified()
+pub(super) fn modified_ms(meta: &fs::Metadata) -> Option<u64> {
+    meta.modified().ok().and_then(epoch_ms)
+}
+
+fn epoch_ms(t: SystemTime) -> Option<u64> {
+    t.duration_since(UNIX_EPOCH)
         .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
 }
 
@@ -197,7 +263,7 @@ fn epoch_ms_before(d: Duration) -> u64 {
         .unwrap_or(0)
 }
 
-/// Every session written within `ttl`, across every project directory.
+/// Every session written within `ttl`, across every project directory under `root`.
 ///
 /// Age is the only liveness signal there is: Claude Code writes no close record, so a
 /// session that stops being written is a session that ended (the same TTL rule the spool
@@ -205,12 +271,9 @@ fn epoch_ms_before(d: Duration) -> u64 {
 /// subagents': while agents work, the parent's own file lies still, and a session that
 /// vanished from the panel whenever it launched agents was the owner's finding of
 /// 27.9.2026.
-pub fn recent(ttl: Duration) -> Vec<TranscriptFacts> {
-    let Some(root) = projects_dir() else {
-        return Vec::new();
-    };
+pub fn recent(root: &Path, ttl: Duration) -> Vec<TranscriptFacts> {
     recent_in(
-        &root,
+        root,
         epoch_ms_before(ttl),
         epoch_ms_before(SUBAGENT_LOOKBACK),
     )
@@ -257,22 +320,12 @@ fn recent_in(root: &Path, cutoff: u64, lookback: u64) -> Vec<TranscriptFacts> {
 /// owner's Somnus wakes every few), and its pane is still on the screen.
 pub const DORMANT_LOOKBACK: Duration = Duration::from_secs(3 * 24 * 60 * 60);
 
-/// Transcripts read for the dormant lookups, by path, with the mtime they were read at:
-/// a file that has not changed is not read again.
-fn dormant_cache() -> &'static Mutex<HashMap<PathBuf, (u64, TranscriptFacts)>> {
-    static C: OnceLock<Mutex<HashMap<PathBuf, (u64, TranscriptFacts)>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Every session written within `DORMANT_LOOKBACK`, live or not, newest first; read
-/// through the cache.
+/// Every session written at or after `cutoff`, live or not, newest first.
 fn dormant_in(root: &Path, cutoff: u64) -> Vec<TranscriptFacts> {
     let mut out = Vec::new();
     let Ok(projects) = fs::read_dir(root) else {
         return out;
     };
-    let mut cache = dormant_cache().lock();
-    let mut keep = HashSet::new();
     for project in projects.flatten() {
         let Ok(entries) = fs::read_dir(project.path()) else {
             continue;
@@ -288,25 +341,9 @@ fn dormant_in(root: &Path, cutoff: u64) -> Vec<TranscriptFacts> {
             if mtime < cutoff {
                 continue;
             }
-            keep.insert(path.clone());
-            let fresh = cache.get(&path).is_some_and(|(m, _)| *m == mtime);
-            if !fresh {
-                match read_facts(&path) {
-                    Some(f) => {
-                        cache.insert(path.clone(), (mtime, f));
-                    }
-                    None => {
-                        cache.remove(&path);
-                        continue;
-                    }
-                }
-            }
-            if let Some((_, f)) = cache.get(&path) {
-                out.push(f.clone());
-            }
+            out.extend(read_facts(&path));
         }
     }
-    cache.retain(|p, _| keep.contains(p));
     out.sort_by_key(|f| std::cmp::Reverse(f.modified_ms));
     out
 }
@@ -622,6 +659,81 @@ mod tests {
         let w = &found[1];
         assert!(w.modified_ms >= epoch_ms_before(min(2)));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn set_modified(p: &Path, at: SystemTime) {
+        let f = File::options().write(true).open(p).unwrap();
+        f.set_modified(at).unwrap();
+    }
+
+    #[test]
+    fn a_transcript_is_read_again_only_when_it_changed() {
+        let at = SystemTime::now() - Duration::from_secs(60);
+        let p = write("cache-1.jsonl", &[r#"{"sessionId":"k-1","version":"1"}"#]);
+        set_modified(&p, at);
+        assert_eq!(read_facts(&p).unwrap().version.as_deref(), Some("1"));
+
+        // Other bytes behind the same time and length, which Claude Code never writes:
+        // the old answer shows that the file was not opened.
+        write("cache-1.jsonl", &[r#"{"sessionId":"k-1","version":"2"}"#]);
+        set_modified(&p, at);
+        assert_eq!(read_facts(&p).unwrap().version.as_deref(), Some("1"));
+
+        // A line appended within the clock's own step: the length tells.
+        let mut f = File::options().append(true).open(&p).unwrap();
+        writeln!(f, r#"{{"type":"user","version":"3"}}"#).unwrap();
+        drop(f);
+        set_modified(&p, at);
+        assert_eq!(read_facts(&p).unwrap().version.as_deref(), Some("3"));
+
+        // The same length at another time.
+        write(
+            "cache-1.jsonl",
+            &[
+                r#"{"sessionId":"k-1","version":"2"}"#,
+                r#"{"type":"user","version":"4"}"#,
+            ],
+        );
+        set_modified(&p, at + Duration::from_millis(1));
+        assert_eq!(read_facts(&p).unwrap().version.as_deref(), Some("4"));
+
+        // Gone is gone, whatever the cache holds.
+        fs::remove_file(&p).unwrap();
+        assert!(read_facts(&p).is_none());
+    }
+
+    /// A title learned after the file was read still reaches a cached answer.
+    #[test]
+    fn a_cached_transcript_takes_a_title_learned_later() {
+        let p = write("cache-2.jsonl", &[r#"{"sessionId":"k-2"}"#]);
+        assert!(read_facts(&p).unwrap().title.is_none());
+        titles().lock().insert("k-2".into(), "Learned later".into());
+        assert_eq!(
+            read_facts(&p).unwrap().title.as_deref(),
+            Some("Learned later")
+        );
+    }
+
+    #[test]
+    fn the_cache_forgets_what_nobody_asked_for_in_a_day() {
+        let p = write("cache-3.jsonl", &[r#"{"sessionId":"k-3"}"#]);
+        let facts = read_facts(&p).unwrap();
+        let start = Instant::now();
+        let entry = |used| Cached {
+            stamp: Stamp {
+                modified: UNIX_EPOCH,
+                len: 1,
+            },
+            facts: facts.clone(),
+            used,
+        };
+        let later = start + CACHE_UNUSED;
+        let mut c = HashMap::from([
+            (PathBuf::from("ended"), entry(start)),
+            (PathBuf::from("live"), entry(later)),
+        ]);
+        forget_unused(&mut c, later);
+        assert_eq!(c.keys().collect::<Vec<_>>(), [Path::new("live")]);
     }
 
     #[test]

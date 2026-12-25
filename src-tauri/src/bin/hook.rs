@@ -135,7 +135,7 @@ fn store(ev: &ChangeEvent) {
 }
 
 /// Remove event files whose timestamp (the leading number of the name) is older than
-/// `EVENT_TTL` before `now_ms`. Anything that is not an event of ours is left alone.
+/// `EVENT_TTL` before `now_ms`, half-written ones of a killed hook too. Anything that is not an event of ours is left alone.
 fn prune(dir: &Path, now_ms: u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -146,11 +146,10 @@ fn prune(dir: &Path, now_ms: u64) {
         let Some(name) = name.to_str() else {
             continue;
         };
-        let Some(ts) = name
-            .strip_suffix(".json")
-            .and_then(|n| n.split('-').next())
-            .and_then(|t| t.parse::<u64>().ok())
-        else {
+        if !spool::is_collector_file(name) {
+            continue;
+        }
+        let Some(ts) = name.split('-').next().and_then(|t| t.parse::<u64>().ok()) else {
             continue;
         };
         if ts < cutoff {
@@ -202,6 +201,7 @@ mod tests {
         let fresh = now - 1000;
         fs::write(d.join(format!("{old}-toolu_a.json")), b"{}").unwrap();
         fs::write(d.join(format!("{fresh}-toolu_b.json")), b"{}").unwrap();
+        fs::write(d.join(format!("{old}-toolu_d.tmp77")), b"{").unwrap();
         fs::write(d.join("notes.txt"), b"keep").unwrap();
         fs::write(d.join("x-toolu_c.json"), b"{}").unwrap();
         prune(&d, now);
