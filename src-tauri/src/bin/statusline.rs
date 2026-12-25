@@ -58,7 +58,7 @@ fn main() {
     };
     let line = integration::read_record()
         .chained_command()
-        .and_then(|cmd| run_chained(&cmd, &raw))
+        .and_then(|cmd| run_chained(&cmd, &raw, CHAIN_TIMEOUT))
         .unwrap_or_else(|| render(&status));
 
     // Print before storing. If the write below somehow blocks or fails, the user still
@@ -205,8 +205,8 @@ fn shell_for(cmd: &str) -> Command {
 }
 
 /// Run the user's own status line with the payload on stdin; its output, trimmed of
-/// trailing line breaks, or `None` when it fails, prints nothing or runs too long.
-fn run_chained(cmd: &str, payload: &str) -> Option<String> {
+/// trailing line breaks, or `None` when it fails, prints nothing or runs past `limit`.
+fn run_chained(cmd: &str, payload: &str, limit: Duration) -> Option<String> {
     let mut child = shell_for(cmd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -231,9 +231,7 @@ fn run_chained(cmd: &str, payload: &str) -> Option<String> {
                 let out = out.trim_end_matches(['\r', '\n']).to_owned();
                 return (status.success() && !out.trim().is_empty()).then_some(out);
             }
-            Ok(None) if start.elapsed() < CHAIN_TIMEOUT => {
-                std::thread::sleep(Duration::from_millis(5))
-            }
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(5)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -248,26 +246,30 @@ mod tests {
     use super::*;
 
     // The chained line runs through a real shell (Git Bash where it is installed, as on
-    // the owner's machine and windows-latest, else PowerShell); both understand these.
+    // the owner's machine and windows-latest, else PowerShell); both understand these. A shell can take seconds to start on a
+    // loaded machine, so no test here waits on the real limit.
+    const PATIENT: Duration = Duration::from_secs(120);
+
     #[test]
     fn a_chained_line_prints_the_users_own_output() {
         assert_eq!(
-            run_chained("echo my-line", "{}").as_deref(),
+            run_chained("echo my-line", "{}", PATIENT).as_deref(),
             Some("my-line")
         );
     }
 
     #[test]
     fn a_chained_line_that_fails_or_prints_nothing_gives_way_to_ours() {
-        assert_eq!(run_chained("exit 3", "{}"), None);
-        assert_eq!(run_chained("exit 0", "{}"), None);
+        assert_eq!(run_chained("exit 3", "{}", PATIENT), None);
+        assert_eq!(run_chained("exit 0", "{}", PATIENT), None);
     }
 
     #[test]
     fn a_chained_line_that_runs_too_long_is_stopped() {
-        let t = Instant::now();
-        assert_eq!(run_chained("sleep 5", "{}"), None);
-        assert!(t.elapsed() < CHAIN_TIMEOUT + Duration::from_secs(1));
+        // Left to finish, it would answer "late": no answer means it was not waited for,
+        // however slowly the shell started.
+        let limit = Duration::from_millis(200);
+        assert_eq!(run_chained("sleep 30; echo late", "{}", limit), None);
     }
 
     fn parse(s: &str) -> StatusLine {
