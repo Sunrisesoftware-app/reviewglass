@@ -21,6 +21,7 @@
   /* One accent, for a link, a chosen thing and the focus ring; --on-accent on it. */
   --accent: #1d5ab9;
   --on-accent: #ffffff;
+  --good: #1f6b36;
   --warn: #8a4b00;
   --bad: #a81e1e;
   --quit: #b32020;
@@ -65,6 +66,7 @@
     --control: #8f8d86;
     --accent: #8ab4ff;
     --on-accent: #14203a;
+    --good: #85d39b;
     --warn: #e8b062;
     --bad: #ff9a94;
     --follow-edge: #ffc800;
@@ -222,6 +224,81 @@ body {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* A form's parts: a field, and a choice whose whole label is the target. */
+.rg-field {
+  box-sizing: border-box;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font: var(--text) / 1.4 var(--sans);
+}
+.rg-field::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.rg-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  max-width: 76ch;
+  padding: var(--s1) 0;
+  cursor: pointer;
+}
+.rg-choice input,
+.rg-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font: inherit;
+  /* In the middle of the label's first line. */
+  margin: calc((1lh - 16px) / 2) 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* A page of settings: its headings, its explanations, its rows of buttons. */
+.rg-page h2 {
+  margin: 0 0 var(--s1);
+  font-size: var(--text-title);
+  font-weight: 600;
+}
+.rg-page h3 {
+  margin: var(--s4) 0 var(--s1);
+  font-size: var(--text);
+  font-weight: 600;
+}
+.rg-page p {
+  max-width: 76ch;
+  margin: 0 0 var(--s2);
+}
+.rg-page .help {
+  color: var(--muted);
+}
+.rg-page .ok {
+  color: var(--good);
+}
+.rg-page .bad {
+  color: var(--bad);
+}
+.rg-page .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s2) 0;
+}
+.rg-page code,
+.rg-empty code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow-wrap: anywhere;
 }
 
 /* An empty surface says what it is, why it is empty and what to do about it. */

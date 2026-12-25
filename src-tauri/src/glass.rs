@@ -734,14 +734,14 @@ pub fn popup_held(
 /// Build and pop the glass's right-click menu at the cursor. Every entry mirrors a
 /// control on the bar or a hotkey; the menu exists so the same actions are one click
 /// away when the bar is dim, the lens is riding, or the user simply reaches for the
-/// right button first. While it is open the picture holds, so "Freeze this picture"
+/// right button first. While it is open the picture holds, so "Still: keep this picture"
 /// keeps the picture that was right-clicked on — never the menu itself.
 pub fn popup_menu(app: &AppHandle, engine: &Engine) -> tauri::Result<()> {
     let mode = engine.mode();
     let freeze_label = if mode == Mode::Frozen {
-        "Resume live view\tF"
+        "Follow: the picture moves again\tF"
     } else {
-        "Freeze this picture\tF"
+        "Still: keep this picture\tF"
     };
     let lens_label = if mode == Mode::Lens {
         "Leave lens\tL"
@@ -783,11 +783,11 @@ pub fn popup_menu(app: &AppHandle, engine: &Engine) -> tauri::Result<()> {
             &MenuItem::with_id(
                 app,
                 M_PANEL,
-                "Sessions, diff and settings",
+                "Open the drawer: sessions, diff and settings",
                 true,
                 None::<&str>,
             )?,
-            &MenuItem::with_id(app, M_HIDE, "Hide glass\tEsc", true, None::<&str>)?,
+            &MenuItem::with_id(app, M_HIDE, "Hide the glass\tEsc", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, M_QUIT, "Quit ReviewGlass", true, None::<&str>)?,
         ],

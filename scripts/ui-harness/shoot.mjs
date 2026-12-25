@@ -134,8 +134,12 @@ async function shoot({ s, theme, scale }) {
       await sleep(60);
       if ((await calls(command)) !== before + 1) said.push(`a click on ${selector} called ${command} ${(await calls(command)) - before} times`);
     }
+    for (const [expression, wanted] of s.equals ?? []) {
+      const got = JSON.stringify(await run(expression));
+      if (got !== JSON.stringify(wanted)) said.push(`${expression} is ${got}, not ${JSON.stringify(wanted)}`);
+    }
     const rects = () =>
-      run(`[...document.querySelectorAll("button")].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => [(e.closest(".tab") ? "tab: " : "") + (e.getAttribute("aria-label") ?? e.textContent.trim()), ...["x", "y", "width"].map((k) => Math.round(e.getBoundingClientRect()[k]))])`);
+      run(`[...document.querySelectorAll("button, input")].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => [(e.closest(".tab") ? "tab: " : "") + (e.getAttribute("aria-label") ?? (e.textContent.trim() || e.type + " " + e.value)), ...["x", "y", "width"].map((k) => Math.round(e.getBoundingClientRect()[k]))])`);
     for (const [event, payload] of s.steady ?? []) {
       const before = new Map((await rects()).map(([n, ...r]) => [n, r.join()]));
       await run(`window.__EMIT__(${JSON.stringify(event)}, ${JSON.stringify(payload)})`);
