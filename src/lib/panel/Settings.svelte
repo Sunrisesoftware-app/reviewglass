@@ -103,13 +103,13 @@
     void invoke("glass_set_see_through", { on, pct });
   }
   onMount(() => {
-    let off: (() => void) | undefined;
-    void listen<{ see_through: boolean; see_through_pct: number; fit_max_pct: number }>("glass:state", (ev) => {
+    const listening = listen<{ see_through: boolean; see_through_pct: number; fit_max_pct: number }>("glass:state", (ev) => {
       seeThrough = ev.payload.see_through;
       seePct = ev.payload.see_through_pct;
       fitMax = ev.payload.fit_max_pct;
-    }).then((u) => (off = u));
-    return () => off?.();
+    });
+    // The tab may be left before the listener is in place: it is taken down then too.
+    return () => void listening.then((u) => u());
   });
 
   async function load() {

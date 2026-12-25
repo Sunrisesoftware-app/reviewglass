@@ -119,6 +119,38 @@ fn spawn_integration_check(app: tauri::AppHandle) {
         });
 }
 
+/// Alt+F4, or the cross on a window in Alt+Tab, asks a window to close, and Tauri then
+/// destroys it. These four are created once: a destroyed glass or dock was gone until
+/// the app was restarted, with every button for it doing nothing. The glass hides, as Esc
+/// does; an open drawer closes; the rest stay as they are.
+fn keep_windows(app: &tauri::AppHandle) {
+    for label in [
+        glass::GLASS_LABEL,
+        dock::DOCK_LABEL,
+        glass::HALO_LABEL,
+        glass::FINDER_LABEL,
+    ] {
+        let Some(w) = app.get_webview_window(label) else {
+            continue;
+        };
+        let handle = app.clone();
+        w.on_window_event(move |e| {
+            let tauri::WindowEvent::CloseRequested { api, .. } = e else {
+                return;
+            };
+            if shutting_down() {
+                return;
+            }
+            api.prevent_close();
+            if label == glass::GLASS_LABEL {
+                glass::hide_glass(&handle);
+            } else if label == dock::DOCK_LABEL && handle.state::<dock::DockState>().is_open() {
+                dock::set_drawer(&handle, false);
+            }
+        });
+    }
+}
+
 pub fn run() {
     install_panic_log();
     let context = tauri::generate_context!();
@@ -153,7 +185,10 @@ pub fn run() {
         // first dock build showed the glass and the panel here, and the owner saw a
         // panel land in the middle of the screen at every click on the shortcut.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            tray::show_dock_window(app);
+            // On its way out, no window is touched any more.
+            if !shutting_down() {
+                tray::show_dock_window(app);
+            }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
@@ -176,6 +211,7 @@ pub fn run() {
                     }
                 });
             }
+            keep_windows(app.handle());
             session_end::install();
             tray::install(app.handle())?;
             glass::prepare_overlays(app.handle());
