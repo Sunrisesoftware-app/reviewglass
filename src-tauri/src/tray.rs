@@ -32,7 +32,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let show_panel = MenuItem::with_id(
         app,
         ID_PANEL,
-        "Sessions, diff and settings",
+        "Open the drawer: sessions, diff and settings",
         true,
         None::<&str>,
     )?;

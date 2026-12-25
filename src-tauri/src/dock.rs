@@ -374,7 +374,7 @@ pub fn dock_menu(app: AppHandle, store: State<Store>) -> Result<(), String> {
             &MenuItem::with_id(
                 &app,
                 glass::M_PANEL,
-                "Sessions, diff and settings",
+                "Open the drawer: sessions, diff and settings",
                 true,
                 None::<&str>,
             )
