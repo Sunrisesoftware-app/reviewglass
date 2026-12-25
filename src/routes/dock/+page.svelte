@@ -359,7 +359,7 @@
         {#if untilReset(five)}<small>resets in {untilReset(five)}</small>{/if}
       </span>
     {:else if usage?.quota.absence === "no-cli-session"}
-      <span class="gauge absent" title="The quota reaches ReviewGlass only through a terminal claude session. Start one anywhere and the gauge appears.">no CLI session</span>
+      <span class="gauge absent" title={"The quota reaches ReviewGlass only through a terminal claude session: run claude in any terminal and send it a message." + (usage.collector_installed ? "" : "\nNone has reported on this machine yet: check Settings › Claude Code.")}>no CLI session</span>
     {:else if usage?.quota.absence === "not-reported-yet"}
       <span class="gauge absent" title="A CLI session is running but has not reported a quota yet">not reported yet</span>
     {/if}
@@ -417,7 +417,7 @@
       </nav>
       <section>
         {#if tab === "sessions"}
-          <Sessions usage={usage ?? null} {failure} />
+          <Sessions usage={usage ?? null} {failure} openSettings={() => pick("settings")} />
         {:else if tab === "diff"}
           <Diff />
         {:else}
