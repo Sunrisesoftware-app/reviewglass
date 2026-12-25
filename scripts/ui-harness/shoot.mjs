@@ -103,7 +103,14 @@ async function shoot({ s, theme, scale }) {
   const data = { ...s, pictureDark: theme === "dark" };
   await page("Page.addScriptToEvaluateOnNewDocument", { source: `window.__HARNESS__ = ${JSON.stringify(data)};\n${mock}` });
   await page("Page.navigate", { url: `${origin}/${s.page}` });
-  await sleep(900);
+  // Settled: the page is up and has asked the core for nothing new for a moment. A busy
+  // machine takes its time, so this waits for the page and not for the clock.
+  for (let quietFor = 0, last = -1, tries = 0; quietFor < 5 && tries < 200; tries++) {
+    await sleep(100);
+    const n = await run(`document.readyState === "complete" && document.body?.querySelector("div div") ? (window.__CALLS__?.length ?? -1) : -1`).catch(() => -1);
+    quietFor = n >= 0 && n === last ? quietFor + 1 : 0;
+    last = n;
+  }
   for (const [name, payload] of s.events ?? []) await run(`window.__EMIT__(${JSON.stringify(name)}, ${JSON.stringify(payload)})`);
   if (s.act) await run(s.act);
   if (s.ground) await run(`document.documentElement.style.cssText = "min-height: 100vh; background: linear-gradient(90deg, #fff 50%, #1f1f1e 50%)"`);
