@@ -206,6 +206,32 @@ impl Ground {
     }
 }
 
+/// The corner of `work` a window at `now` is nearest to. A drawer cut to the work area
+/// spans it from margin to margin and is centred on it, to a pixel: that says nothing of
+/// the side, and the corner it was in (`held`) stands.
+fn corner_at(work: Area, now: Area, held: Corner) -> Corner {
+    let far = |centre: i32, middle: i32, was: bool| match centre - middle {
+        -1..=1 => was,
+        d => d > 0,
+    };
+    let right = far(
+        now.l + now.w() / 2,
+        work.l + work.w() / 2,
+        matches!(held, Corner::TopRight | Corner::BottomRight),
+    );
+    let bottom = far(
+        now.t + now.h() / 2,
+        work.t + work.h() / 2,
+        matches!(held, Corner::BottomLeft | Corner::BottomRight),
+    );
+    match (right, bottom) {
+        (false, false) => Corner::TopLeft,
+        (true, false) => Corner::TopRight,
+        (false, true) => Corner::BottomLeft,
+        (true, true) => Corner::BottomRight,
+    }
+}
+
 /// The screen the dock is on now (the primary one if none).
 fn ground(w: &WebviewWindow) -> Option<Ground> {
     let m = w
@@ -223,10 +249,28 @@ fn ground(w: &WebviewWindow) -> Option<Ground> {
     })
 }
 
+/// The screen the open drawer's limits were last set for.
+static LIMITED_FOR: Mutex<Option<Ground>> = Mutex::new(None);
+
 /// How far the open drawer can be dragged on this screen.
 fn limit(w: &WebviewWindow, g: Ground) {
+    *LIMITED_FOR.lock() = Some(g);
     let _ = w.set_min_size(Some(g.least()));
     let _ = w.set_max_size(Some(g.most()));
+}
+
+/// An open drawer dragged to another screen: its limits and its remembered size there.
+/// Whether it had come to another. On the way Windows scales it and holds it to the
+/// limits of the screen it left, in physical pixels (from 200 % to 100 %, twice the
+/// least width): a size nobody chose, and not one to remember.
+fn arrived(w: &WebviewWindow, g: Ground, cfg: &DockConfig) -> bool {
+    let limited_for = *LIMITED_FOR.lock();
+    if limited_for == Some(g) {
+        return false;
+    }
+    limit(w, g);
+    let _ = w.set_size(g.open(cfg));
+    true
 }
 
 /// Open or close the drawer: resize the one window and put it back in its corner, so
@@ -280,15 +324,18 @@ pub fn dock_drawer_resized(app: AppHandle, store: State<Store>) -> DockView {
     if app.state::<DockState>().is_open() {
         let now = app
             .get_webview_window(DOCK_LABEL)
-            .and_then(|w| Some((w.outer_size().ok()?, ground(&w)?)));
-        if let Some((size, g)) = now {
-            if let Some((width, height)) = g.remembered(size, &store.get().dock) {
-                let _ = store.update(|c| {
-                    c.dock.drawer_width = width;
-                    c.dock.drawer_height = height;
-                });
+            .and_then(|w| Some((w.outer_size().ok()?, ground(&w)?, w)));
+        if let Some((size, g, w)) = now {
+            let cfg = store.get().dock;
+            if !arrived(&w, g, &cfg) {
+                if let Some((width, height)) = g.remembered(size, &cfg) {
+                    let _ = store.update(|c| {
+                        c.dock.drawer_width = width;
+                        c.dock.drawer_height = height;
+                    });
+                }
             }
-            place(&app, store.get().dock.corner);
+            place(&app, cfg.corner);
         }
     }
     view_of(&app)
@@ -459,33 +506,24 @@ pub fn dock_snap(app: AppHandle, store: State<Store>) -> Corner {
         HELD_BACK.store(true, Ordering::Relaxed);
         return store.get().dock.corner;
     }
+    let held = store.get().dock.corner;
     let corner = app
         .get_webview_window(DOCK_LABEL)
         .and_then(|w| {
-            let m = w.current_monitor().ok().flatten()?;
-            let pos = w.outer_position().ok()?;
-            let size = w.outer_size().ok()?;
-            let area = m.work_area();
-            let cx = pos.x + size.width as i32 / 2;
-            let cy = pos.y + size.height as i32 / 2;
-            let right = cx > area.position.x + area.size.width as i32 / 2;
-            let bottom = cy > area.position.y + area.size.height as i32 / 2;
-            Some(match (right, bottom) {
-                (false, false) => Corner::TopLeft,
-                (true, false) => Corner::TopRight,
-                (false, true) => Corner::BottomLeft,
-                (true, true) => Corner::BottomRight,
-            })
+            let g = ground(&w)?;
+            let (at, size) = (w.outer_position().ok()?, w.outer_size().ok()?);
+            let now = Area::new((at.x, at.y), (size.width, size.height));
+            Some(corner_at(g.work, now, held))
         })
-        .unwrap_or(store.get().dock.corner);
+        .unwrap_or(held);
     let _ = store.update(|c| c.dock.corner = corner);
     place(&app, corner);
     remember_screen(&app);
     if app.state::<DockState>().is_open() {
-        // Dragged to a screen with another scaling, its limits are others too.
+        // Dragged to another screen, its limits and its size there are others too.
         if let Some(w) = app.get_webview_window(DOCK_LABEL) {
-            if let Some(g) = ground(&w) {
-                limit(&w, g);
+            if ground(&w).is_some_and(|g| arrived(&w, g, &store.get().dock)) {
+                place(&app, corner);
             }
         }
     }
@@ -613,6 +651,31 @@ mod tests {
         assert_eq!(place(Corner::TopRight), (4480 - 470 - 8, 8));
         assert_eq!(place(Corner::BottomLeft), (1928, 1392 - 44 - 8));
         assert_eq!(place(Corner::BottomRight), (4480 - 470 - 8, 1392 - 44 - 8));
+    }
+
+    /// 1920x1080 at 150 %: the default drawer is taller than fits, and opening it in a
+    /// bottom corner must not send the dock to the top one.
+    #[test]
+    fn a_drawer_as_large_as_the_screen_keeps_its_corner() {
+        use Corner::*;
+        let all = [TopLeft, TopRight, BottomLeft, BottomRight];
+        for (r, b) in [(1920, 1008), (1921, 1009)] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let work = Area { l: 0, t: 0, r, b };
+                let g = Ground { work, scale };
+                for cfg in [DockConfig::default(), drawer(9000, 9000)] {
+                    for (corner, open) in all.iter().flat_map(|c| [(*c, false), (*c, true)]) {
+                        let size = g.size(open, &cfg);
+                        let now = Area::new(g.place(corner, size), (size.width, size.height));
+                        assert_eq!(corner_at(work, now, corner), corner, "{scale} {size:?}");
+                    }
+                }
+            }
+        }
+        // Dragged, it is the nearest corner, whichever it came from.
+        let work = at(1.0).work;
+        let dragged = Area::new((3900, 1000), (470, 44));
+        assert_eq!(corner_at(work, dragged, TopLeft), BottomRight);
     }
 
     #[test]
