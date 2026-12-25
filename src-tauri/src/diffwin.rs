@@ -419,6 +419,7 @@ pub async fn toggle(app: AppHandle) -> Result<bool, String> {
             let _ = handle.emit(OPEN_EVENT, false);
         }
     });
+    crate::revive::watch(&w);
     let _ = w.set_size(PhysicalSize::new(place.width, place.height));
     let _ = w.set_position(PhysicalPosition::new(place.x, place.y));
     ATTACHED.store(attach.map_or(0, |(s, _)| s.code()), Ordering::Relaxed);

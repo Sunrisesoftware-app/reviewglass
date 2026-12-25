@@ -334,6 +334,16 @@ pub fn hide_glass(app: &AppHandle) {
     broadcast_state(app, &engine, &store);
 }
 
+/// The glass page's process died and the page is about to load again: what only the page
+/// knew is put right first. The zoom it starts from must be the user's, not one Fit had
+/// lowered (it would be stored as the setting); the pointer may have left while nobody
+/// told; and the column is told again, so Fit applies as it did.
+pub fn before_reload(app: &AppHandle) {
+    let engine = app.state::<Engine>();
+    engine.reset_page(app.state::<Store>().get().glass.zoom);
+    PANE_TOLD.store(u64::MAX, Ordering::Relaxed);
+}
+
 /// Tell every window the glass's state: the glass redraws its bar, the dock lights
 /// the right button.
 pub fn broadcast_state(app: &AppHandle, engine: &Engine, store: &Store) {
@@ -445,6 +455,8 @@ pub fn spawn_lens_rider(app: AppHandle) {
             let mut finder_layout: Option<FinderLayout> = None;
             // The glass's picture lets the mouse through (adr.rg.033), as last set.
             let mut through = false;
+            // The pages' events as last repeated for a reloaded page (`revive`).
+            let mut resent = 0;
             loop {
                 if crate::shutting_down() {
                     return;
@@ -454,6 +466,13 @@ pub fn spawn_lens_rider(app: AppHandle) {
                 let enabled = engine.is_enabled();
                 let cfg = app.state::<Store>().get().glass;
                 let following = enabled && mode == Mode::Follow;
+                let resends = crate::revive::resends();
+                if resends != resent {
+                    resent = resends;
+                    finder_layout = None;
+                    let _ = app.emit_to(HALO_LABEL, HALO_SHOWN_EVENT, halo_shown);
+                    let _ = app.emit_to(GLASS_LABEL, THROUGH_EVENT, through);
+                }
                 // Reaching for the dock is not reading: while the cursor is over it,
                 // Follow holds (see Engine::set_over_dock).
                 let over_dock = following

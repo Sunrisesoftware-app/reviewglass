@@ -20,6 +20,7 @@ mod notifier;
 mod panel;
 mod picture;
 mod probe;
+mod revive;
 pub mod session;
 mod session_end;
 pub mod spool;
@@ -213,6 +214,7 @@ pub fn run() {
                 });
             }
             keep_windows(app.handle());
+            revive::watch_all(app.handle());
             session_end::install();
             tray::install(app.handle())?;
             glass::prepare_overlays(app.handle());

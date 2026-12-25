@@ -627,6 +627,14 @@ impl Engine {
         zoom
     }
 
+    /// The glass page is loading again after its process died: back to the user's own
+    /// zoom, and no pointer known over the glass.
+    pub fn reset_page(&self, zoom: f32) {
+        let mut v = self.view.lock();
+        v.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        v.hovered = false;
+    }
+
     pub fn zoom(&self) -> f32 {
         self.view.lock().zoom
     }
@@ -1015,9 +1023,9 @@ impl Engine {
     ///
     /// The pixel buffer is moved out rather than copied, and the reader's previous
     /// allocation is left behind for the capture thread to refill, so a frame costs no
-    /// copy beyond the crop itself. A frame the reader took is gone from the engine: a
-    /// second call with the same `since` yields `None`, which the glass treats as
-    /// "unchanged" and leaves its canvas alone.
+    /// copy beyond the crop itself. A frame the reader took is gone from the engine until
+    /// it is handed back (`recycle`): a second call meanwhile yields `None`, which the
+    /// glass treats as "unchanged" and leaves its canvas alone.
     pub fn frame_since(&self, since: u64) -> Option<(u64, u32, u32, Vec<u8>)> {
         let mut latest = self.shared.latest.lock();
         if latest.seq == 0 || latest.seq == since || latest.rgba.is_empty() {
@@ -1029,9 +1037,19 @@ impl Engine {
         Some((latest.seq, latest.width, latest.height, taken))
     }
 
-    /// Hand a drained buffer back for the capture thread to refill. Keeping the larger
-    /// of the two allocations is what makes a steady stream of frames allocation-free.
-    pub fn recycle(&self, buf: Vec<u8>) {
+    /// Hand a frame's buffer back, its pixels untouched. While no newer frame has come it
+    /// is the newest one still, and is kept as that: a page that asks from the start (it
+    /// was reloaded, see `revive`) gets the picture again, which a still or a screen
+    /// where nothing changes would never send a second time. Otherwise the capture
+    /// thread refills it; keeping the larger of the two allocations is what makes a
+    /// steady stream of frames allocation-free.
+    pub fn recycle(&self, mut buf: Vec<u8>) {
+        {
+            let mut latest = self.shared.latest.lock();
+            if latest.rgba.is_empty() && buf.len() == (latest.width * latest.height * 4) as usize {
+                std::mem::swap(&mut latest.rgba, &mut buf);
+            }
+        }
         let mut spare = self.shared.spare.lock();
         if spare.capacity() < buf.capacity() {
             *spare = buf;
@@ -1192,8 +1210,21 @@ mod tests {
         // The pixels moved out; asking again for the same seq yields nothing rather
         // than an empty frame the glass would draw as a black rectangle.
         assert!(e.frame_since(0).is_none());
+        // Handed back, it is unchanged for the page that has it, and there for a page
+        // that starts over.
+        e.recycle(px);
+        assert!(e.frame_since(4).is_none());
+        let (seq, _, _, px) = e.frame_since(0).expect("the picture, for a reloaded page");
+        assert_eq!((seq, &px[..]), (4, &[9u8; 8][..]));
+        // A newer frame came meanwhile: the old buffer is only an allocation.
+        {
+            let mut latest = e.shared.latest.lock();
+            latest.seq = 5;
+            latest.rgba = vec![7; 8];
+        }
         e.recycle(px);
         assert!(e.shared.spare.lock().capacity() >= 8);
+        assert_eq!(e.frame_since(4).expect("the newer frame").3, vec![7; 8]);
     }
 
     #[test]
