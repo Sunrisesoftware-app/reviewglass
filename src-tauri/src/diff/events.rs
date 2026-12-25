@@ -4,8 +4,9 @@
 //! One file per edit, written atomically by `reviewglass-hook.exe`, so a reader never
 //! sees a half file — but it may see a file the collector is about to rename over, or
 //! one written by a version of the collector this build does not know, so every field
-//! is read leniently (adr.rg.011) and a file that will not parse is retried once and
-//! then left for the collector's own prune.
+//! is read leniently (adr.rg.011). A file that will not parse is retried, once in the
+//! same pass and again on the next ones, until it is `RETRY_FOR` old; then it is passed
+//! over like one already read, and left for the collector's own prune.
 //!
 //! Events are read, never deleted: they stay for the hour the hook keeps them
 //! (`spool::EVENT_TTL`; the hook prunes older ones on every run), and the reader
@@ -18,10 +19,13 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use serde_json::Value;
+
+/// A file that still does not parse this long after it was written never will.
+const RETRY_FOR: Duration = Duration::from_secs(60);
 
 /// One edit an agent made, as the hook reported it. Every field but `ts` may be
 /// absent.
@@ -43,7 +47,8 @@ pub struct ChangeEvent {
 pub struct Batch {
     /// Events at or after `since_ms` not read before, oldest first.
     pub events: Vec<ChangeEvent>,
-    /// Files that could not be parsed on this pass (left in place, tried again).
+    /// Files that could not be parsed on this pass (left in place; tried again
+    /// while they are young).
     pub unreadable: usize,
     /// Events from before `since_ms`, passed over without being reported.
     pub stale: usize,
@@ -51,7 +56,8 @@ pub struct Batch {
 
 /// Read every event file in `dir` whose name is not in `seen`, and add the names read
 /// to it. Nothing is deleted. Events with `ts < since_ms` are passed over silently; a
-/// file that will not parse is not marked, so the next pass tries it again. Names of
+/// file that will not parse is marked only once it is `RETRY_FOR` old, so until then the
+/// next pass tries it again. Names of
 /// files that have gone (pruned by the hook) are forgotten.
 pub fn take(dir: &Path, since_ms: u64, seen: &mut HashSet<String>) -> Batch {
     let mut batch = Batch::default();
@@ -78,7 +84,7 @@ pub fn take(dir: &Path, since_ms: u64, seen: &mut HashSet<String>) -> Batch {
             continue;
         }
         match read_event(&path) {
-            Some(ev) => {
+            Read::Event(ev) => {
                 seen.insert(name);
                 if ev.ts < since_ms {
                     batch.stale += 1;
@@ -86,26 +92,57 @@ pub fn take(dir: &Path, since_ms: u64, seen: &mut HashSet<String>) -> Batch {
                     batch.events.push(ev);
                 }
             }
-            None => batch.unreadable += 1,
+            Read::Corrupt => {
+                seen.insert(name);
+                batch.unreadable += 1;
+            }
+            Read::NotYet => batch.unreadable += 1,
         }
     }
     batch
 }
 
-/// Read one event file, retrying once. `None` when it does not parse either time; the
-/// file is left where it is.
-fn read_event(path: &Path) -> Option<ChangeEvent> {
+/// What one event file gave.
+enum Read {
+    Event(ChangeEvent),
+    /// Read, and too old to become readable.
+    Corrupt,
+    /// Not this time: young, or it could not be opened.
+    NotYet,
+}
+
+/// Read one event file, a young one twice before giving up. The file is left where it is.
+fn read_event(path: &Path) -> Read {
+    let old = is_old(path);
     for attempt in 0..2 {
         if let Ok(bytes) = fs::read(path) {
             if let Some(ev) = parse(&bytes) {
-                return Some(ev);
+                return Read::Event(ev);
             }
+            if old {
+                return Read::Corrupt;
+            }
+        }
+        if old {
+            break;
         }
         if attempt == 0 {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-    None
+    Read::NotYet
+}
+
+/// Written `RETRY_FOR` ago or more, by its modified time. A time that far ahead (the
+/// clock was set back) says as little for it, and counts too.
+fn is_old(path: &Path) -> bool {
+    let Ok(at) = fs::metadata(path).and_then(|m| m.modified()) else {
+        return false;
+    };
+    let age = SystemTime::now()
+        .duration_since(at)
+        .unwrap_or_else(|ahead| ahead.duration());
+    age >= RETRY_FOR
 }
 
 /// Field by field: a missing or mistyped field is absent, never a failure. Only `ts`
@@ -230,6 +267,30 @@ mod tests {
         );
         // The unreadable ones are tried again on the next pass.
         assert_eq!(take(&d, 0, &mut seen).unreadable, 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_still_corrupt_after_a_minute_is_not_read_again() {
+        let d = temp_dir("corrupt");
+        let write = |name: &str, bytes: &[u8], age: Duration| {
+            fs::write(d.join(name), bytes).unwrap();
+            let f = fs::File::options().write(true).open(d.join(name)).unwrap();
+            f.set_modified(SystemTime::now() - age).unwrap();
+        };
+        write("1000-old.json", b"not json", RETRY_FOR * 2);
+        write("1001-young.json", b"not json", Duration::ZERO);
+        // An old event is still an event: a restart reads the last hour's.
+        write("1002-good.json", br#"{"ts":1002}"#, RETRY_FOR * 2);
+        let mut seen = HashSet::new();
+        let b = take(&d, 0, &mut seen);
+        assert_eq!((b.unreadable, b.events.len()), (2, 1));
+        assert!(seen.contains("1000-old.json") && !seen.contains("1001-young.json"));
+        assert_eq!(take(&d, 0, &mut seen).unreadable, 1, "the young one alone");
+        // Pruned by the hook, it is forgotten here too.
+        fs::remove_file(d.join("1000-old.json")).unwrap();
+        take(&d, 0, &mut seen);
+        assert!(!seen.contains("1000-old.json"));
         let _ = fs::remove_dir_all(&d);
     }
 
