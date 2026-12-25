@@ -43,6 +43,10 @@
   } from "./types";
   import { selection, choose } from "./selection.svelte";
   import { explain, explainReady, loadExplain } from "./explain.svelte";
+  import Icon from "$lib/Icon.svelte";
+
+  /** Where the drawer's Settings tab is one click away; absent in the diff window. */
+  let { onsettings }: { onsettings?: () => void } = $props();
 
   let tab = $state<DiffTab | null>(null);
   let selected = $state<string | null>(null);
@@ -397,7 +401,7 @@
       const header = row.textContent?.trim() ?? "";
       if (!cell) return;
       const b = document.createElement("button");
-      b.className = "rg-explain";
+      b.className = "rg-button rg-explain";
       b.type = "button";
       b.textContent = "Explain";
       b.title = `Explain this change in plain words — via ${explain.view?.label ?? "the chosen backend"}`;
@@ -406,7 +410,8 @@
         void explainHunk(index, header);
       });
       b.addEventListener("keydown", (e) => e.stopPropagation());
-      cell.appendChild(b);
+      // Before the header's text, so a long declaration never pushes it out of sight.
+      (cell.querySelector(".d2h-code-line") ?? cell).prepend(b);
       made.push(b);
     });
     return () => made.forEach((b) => b.remove());
@@ -486,342 +491,416 @@
   });
 </script>
 
-{#if failure}
-  <p class="state bad">The core is not answering: {failure}</p>
-{:else if !tab}
-  <p class="state">Reading…</p>
-{:else if !tab.hook_installed}
-  <p class="state">
-    The hook collector has not run yet. Live diff needs <code>reviewglass-hook.exe</code>
-    configured as a <code>PostToolUse</code> hook in <code>~/.claude/settings.json</code>;
-    until then no edit reaches this tab.
-  </p>
-{:else if wantWorktree && !useWorktree}
-  <p class="state">
-    No edit from <strong>{selection.name}</strong> in the last hour; reading its project's
-    uncommitted changes…
-  </p>
-{:else if useWorktree && worktree && shown.length === 0}
-  <p class="state">
-    No edit from <strong>{selection.name}</strong> in the last hour{worktree.reason
-      ? `, and ${worktree.reason}.`
-      : ", and its project has no uncommitted changes."}
-    {#if worktree.root}<br /><code>{worktree.root}</code>{/if}
-    <button class="link" onclick={() => choose(null)}>Show all sessions</button>
-  </p>
-{:else if tab.views.length === 0 && !useWorktree}
-  <p class="state">
-    No edit yet. When Claude Code edits a file, its diff appears here within a second — in
-    Desktop and CLI sessions alike. Edits from the hour before ReviewGlass started are
-    picked up too.
-  </p>
-{:else if shown.length === 0}
-  <p class="state">
-    No edit from <strong>{selection.name}</strong> in this list; the other sessions have
-    {tab.views.length}.
-    <button class="link" onclick={() => choose(null)}>Show all sessions</button>
-  </p>
-{:else}
-  {#if useWorktree && worktree}
-    <p class="filter" title="The session made no edit in the hour the hook keeps; these are its project's changes since the last commit, not its latest edit's">
-      No edit from <strong>{selection.name}</strong> in the last hour — its project's uncommitted
-      changes ({shown.length}{worktree.more ? ` of ${shown.length + worktree.more}` : ""}){#if worktree.root}
-        in <code>{worktree.root}</code>{/if}
-      <button class="link" onclick={() => choose(null)}>show all sessions</button>
+<div class="tab">
+  {#if failure}
+    <div class="rg-empty" role="status">
+      <h2>The diff cannot be read</h2>
+      <p>ReviewGlass's core is not answering: {failure}</p>
+      <p>It is asked again at the next edit. If this stays, quit ReviewGlass and start it again.</p>
+    </div>
+  {:else if !tab}
+    <p class="state">Reading…</p>
+  {:else if !tab.hook_installed}
+    <div class="rg-empty">
+      <h2>The live diff is not connected yet</h2>
+      <p>
+        This view shows what Claude Code changes in your files, within a second of each edit.
+        It learns of an edit from a small program Claude Code runs after it, and that program
+        has not run yet.
+      </p>
+      <p>
+        Connect it once in <strong>Settings › Claude Code</strong>. If it is connected
+        already, the next edit in any session appears here.
+      </p>
+      {#if onsettings}
+        <button class="rg-button primary" onclick={onsettings}>Open Settings</button>
+      {:else}
+        <p>Settings is a tab of the dock's drawer.</p>
+      {/if}
+    </div>
+  {:else if wantWorktree && !useWorktree}
+    <p class="state">
+      No edit from <strong>{selection.name}</strong> in the last hour; reading its project's
+      uncommitted changes…
     </p>
-  {:else if selection.session !== null}
-    <p class="filter">
-      Only <strong>{selection.name}</strong>{selection.by === "follow" ? ", chosen by Follow," : ""} ({shown.length} of {tab.views.length})
-      <button class="link" onclick={() => choose(null)}>show all sessions</button>
-    </p>
-  {/if}
-  <div class="diff" class:filtered={selection.session !== null}>
-    <ul class="files" aria-label="Files the agents changed, by session, newest first">
-      {#each groups as g (g.key)}
-        <li class="group" class:ended={g.session !== null && !g.session.live}>
-          <button
-            class="ghead"
-            aria-expanded={!isClosed(g.key)}
-            onclick={() => toggle(g.key)}
-            title={groupTitle(g)}
-          >
-            <span class="caret" aria-hidden="true">{isClosed(g.key) ? "▸" : "▾"}</span>
-            <span class="gname">{groupName(g)}</span>
-            <span class="gcount">{g.views.length}</span>
-          </button>
-          {#if !isClosed(g.key)}
-            <ul>
-              {#each g.views as v (v.path)}
-                <li>
-                  <button
-                    class="file"
-                    class:active={current?.path === v.path}
-                    onclick={() => pick(v.path)}
-                    title={v.path}
+  {:else if useWorktree && worktree && shown.length === 0}
+    <div class="rg-empty">
+      <h2>Nothing changed in this session</h2>
+      <p>
+        No edit from <strong>{selection.name}</strong> in the last hour{worktree.reason
+          ? `, and ${worktree.reason}.`
+          : ", and its project has no uncommitted changes."}
+      </p>
+      {#if worktree.root}<p class="mono">{worktree.root}</p>{/if}
+      <button class="rg-button" onclick={() => choose(null)}>Show all sessions</button>
+    </div>
+  {:else if tab.views.length === 0 && !useWorktree}
+    <div class="rg-empty">
+      <h2>No edit yet</h2>
+      <p>
+        When Claude Code edits a file, its diff appears here within a second, from Desktop and
+        CLI sessions alike. Edits from the hour before ReviewGlass started are picked up too.
+      </p>
+    </div>
+  {:else if shown.length === 0}
+    <div class="rg-empty">
+      <h2>No edit from this session</h2>
+      <p>
+        <strong>{selection.name}</strong> has no edit in this list; the other sessions have
+        {tab.views.length}.
+      </p>
+      <button class="rg-button" onclick={() => choose(null)}>Show all sessions</button>
+    </div>
+  {:else}
+    <!-- Whose changes these are. Always one line, so a session chosen by Follow or by hand
+         does not push the diff down; what does not fit is in the tooltip. -->
+    <div class="scope">
+      {#if useWorktree && worktree}
+        {@const count = `${shown.length}${worktree.more ? ` of ${shown.length + worktree.more}` : ""}`}
+        <span
+          class="scope-text"
+          title={`No edit from ${selection.name} in the last hour. These are its project's changes since the last commit (${count}), not its latest edit's${worktree.root ? `: ${worktree.root}` : ""}`}
+        >
+          No edit in the last hour — uncommitted changes ({count}) in <strong>{selection.name}</strong>'s project
+        </span>
+      {:else if selection.session !== null}
+        {@const by = selection.by === "follow" ? ", chosen by Follow" : ""}
+        <span class="scope-text" title={`Only ${selection.name}${by}: ${shown.length} of ${tab.views.length} files`}>
+          Only <strong>{selection.name}</strong>{by} ({shown.length} of {tab.views.length})
+        </span>
+      {:else}
+        <span class="scope-text">All sessions ({shown.length} {shown.length === 1 ? "file" : "files"})</span>
+      {/if}
+      {#if selection.session !== null}
+        <button class="rg-link" onclick={() => choose(null)}>Show all sessions</button>
+      {/if}
+    </div>
+    <div class="diff">
+      <ul class="files" aria-label="Files the agents changed, by session, newest first">
+        {#each groups as g (g.key)}
+          <li class="group" class:ended={g.session !== null && !g.session.live}>
+            <button
+              class="ghead"
+              aria-expanded={!isClosed(g.key)}
+              onclick={() => toggle(g.key)}
+              title={`${groupName(g)}\n${groupTitle(g)}`}
+            >
+              <span class="caret" aria-hidden="true"><Icon name={isClosed(g.key) ? "right" : "down"} /></span>
+              <span class="gname">{groupName(g)}</span>
+              <span class="gcount">{g.session !== null && !g.session.live && !useWorktree ? "ended · " : ""}{g.views.length}</span>
+            </button>
+            {#if !isClosed(g.key)}
+              <ul>
+                {#each g.views as v (v.path)}
+                  <li>
+                    <button
+                      class="file"
+                      class:active={current?.path === v.path}
+                      aria-current={current?.path === v.path ? "true" : undefined}
+                      onclick={() => pick(v.path)}
+                      title={v.path}
+                    >
+                      <span class="fname">{baseName(v.display_path)}</span>
+                      {#if v.place}
+                        <span class="place">{v.place}</span>
+                      {/if}
+                      <span class="meta">
+                        <span class="stat" class:muted={!v.unified}>{label(v)}</span>
+                        <span class="when">{v.tool ?? "edit"} · {ago(v.at_ms)}</span>
+                      </span>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+      <section class="view" aria-label="The selected file's changes">
+        {#if current}
+          <!-- The header and the key stay in sight; the code scrolls under them. -->
+          <header>
+            <span class="path" title={current.path}>{current.display_path}</span>
+            <span class="controls">
+              {#if mode === "file" && file && file.hunks.length > 0}
+                <span class="nav">
+                  <button class="rg-tool" onclick={() => step(-1)} title="Previous change" aria-label="Previous change"
+                    ><Icon name="left" /></button
                   >
-                    <span class="fname">{baseName(v.display_path)}</span>
-                    {#if v.place}
-                      <span class="place">{v.place}</span>
-                    {/if}
-                    <span class="meta">
-                      <span class="stat" class:muted={!v.unified}>{label(v)}</span>
-                      <span class="when">{v.tool ?? "edit"} · {ago(v.at_ms)}</span>
-                    </span>
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-    <section class="view" bind:this={viewEl}>
-      {#if current}
-        <header>
-          <span class="path" title={current.path}>{current.display_path}</span>
-          {#if mode !== "hunks"}
-            <span class="root">working copy · read-only</span>
-          {:else if current.repo_root}
-            <span class="root" title={current.repo_root}>{current.repo_root}</span>
-          {/if}
-          {#if current.baseline && mode !== "new" && (mode === "file" ? file?.hunks.length : current.unified)}
-            <span class="root">{since(current.baseline)}</span>
-          {/if}
-          <span class="controls">
-            {#if mode === "file" && file && file.hunks.length > 0}
-              <span class="nav">
-                <button onclick={() => step(-1)} title="Previous change" aria-label="Previous change">‹</button>
-                <span class="count">{at + 1}/{file.hunks.length}</span>
-                <button onclick={() => step(1)} title="Next change" aria-label="Next change">›</button>
+                  <span class="count">{at + 1}/{file.hunks.length}</span>
+                  <button class="rg-tool" onclick={() => step(1)} title="Next change" aria-label="Next change"
+                    ><Icon name="right" /></button
+                  >
+                </span>
+              {/if}
+              <span class="toggle" role="group" aria-label="Hunks, the whole file, or the new code alone">
+                <button
+                  class="rg-tool"
+                  class:on={mode === "hunks"}
+                  aria-pressed={mode === "hunks"}
+                  onclick={() => (mode = "hunks")}
+                  title="The changed places alone, with a few lines around each">Hunks</button
+                >
+                <button
+                  class="rg-tool"
+                  class:on={mode === "file"}
+                  aria-pressed={mode === "file"}
+                  onclick={() => void openFile()}
+                  title="The whole file, read-only, at its first change">File</button
+                >
+                <button
+                  class="rg-tool"
+                  class:on={mode === "new"}
+                  aria-pressed={mode === "new"}
+                  onclick={() => void openNew()}
+                  title="Only the new code: the lines the latest edit brought, as they stand now">New</button
+                >
               </span>
-            {/if}
-            <span class="toggle" role="group" aria-label="Hunks, the whole file, or the new code alone">
-              <button class:active={mode === "hunks"} aria-pressed={mode === "hunks"} onclick={() => (mode = "hunks")}>
-                Hunks
-              </button>
-              <button
-                class:active={mode === "file"}
-                aria-pressed={mode === "file"}
-                onclick={() => void openFile()}
-                title="The whole file, read-only, at its first change"
-              >
-                File
-              </button>
-              <button
-                class:active={mode === "new"}
-                aria-pressed={mode === "new"}
-                onclick={() => void openNew()}
-                title="Only the new code: the lines the latest edit brought, as they stand now"
-              >
-                New
-              </button>
             </span>
-          </span>
-        </header>
-        {#if fresh.size > 0 || (mode !== "new" && older > 0) || removedLines > 0 || (mode === "file" && cuts.size > 0)}
-          <!-- What the colours mean: one meaning per colour in every view (the owner's
-               wish, 11.11.2026). Each sample is a row in miniature, with its sign, so
-               the key does not rest on colour alone. The highlighter is ReviewGlass's
-               own mark; the rest are the diff's. -->
-          <p class="legend" aria-label="What the colours mean">
-            {#if fresh.size > 0}
-              <span
-                class="key"
-                title={freshFirst
-                  ? "The first edit ReviewGlass saw of this file: every line it added"
-                  : "The lines the latest edit brought, as they stand now"}
-              >
-                <span class="swatch fresh" aria-hidden="true">+</span>
-                {freshFirst ? "first edit seen" : "latest edit"}
-                <b>{fresh.size}</b>
-              </span>
-            {/if}
-            {#if mode !== "new" && older > 0}
-              <span class="key" title="Lines added by earlier edits, not yet committed">
-                <span class="swatch older" aria-hidden="true">+</span>
-                added earlier
-                <b>{older}</b>
-              </span>
-            {/if}
-            {#if removedLines > 0}
-              <span class="key" title="Lines removed since the baseline; a changed line shows as removed above and added below">
-                <span class="swatch removed" aria-hidden="true">−</span>
-                removed
-                <b>{removedLines}</b>
-              </span>
-            {/if}
-            {#if mode === "file" && cuts.size > 0}
-              <span class="key" title="A red line between two rows: lines were removed there">
-                <span class="swatch cut" aria-hidden="true"></span>
-                lines removed here
-                <b>{cuts.size}</b>
-              </span>
-            {/if}
-            {#if wordMarks}
-              <span class="key" title="In a changed line, the darker shade marks the part that changed">
-                <span class="swatch word" aria-hidden="true"><i>ab</i><i>ab</i></span>
-                the part that changed
-              </span>
-            {/if}
-            {#if mode === "new" && blocks.length > 1}
-              <span class="key">⋯ unchanged lines between are hidden</span>
-            {/if}
-          </p>
-        {/if}
-        {#if ex.state !== "idle" && ex.state !== "confirm" && exPath === current.path}
-          <!-- The explanation of one hunk, always with the backend it came through. -->
-          <div class="explanation" class:bad={ex.state === "failed"} role="region" aria-label="Explanation">
-            <div class="ex-head">
-              <span class="ex-hunk">{ex.hunk}</span>
-              <span class="ex-via">via {ex.label}</span>
-              {#if ex.state === "running"}
-                <button onclick={cancelExplanation}>Cancel</button>
-              {:else}
-                <button onclick={closeExplanation} aria-label="Close the explanation">✕</button>
+            <span class="root" title={current.repo_root ?? undefined}>
+              {#if mode !== "hunks"}working copy, read-only{:else}{current.repo_root ?? "outside a repository"}{/if}{#if current.baseline && mode !== "new" && (mode === "file" ? file?.hunks.length : current.unified)}{" · "}{since(current.baseline)}{/if}
+            </span>
+          </header>
+          {#if fresh.size > 0 || (mode !== "new" && older > 0) || removedLines > 0 || (mode === "file" && cuts.size > 0)}
+            <!-- What the colours mean: one meaning per colour in every view (the owner's
+                 wish, 11.11.2026). Each sample is a row in miniature, with its sign, so
+                 the key does not rest on colour alone. The highlighter is ReviewGlass's
+                 own mark; the rest are the diff's. -->
+            <p class="legend" aria-label="What the colours mean">
+              {#if fresh.size > 0}
+                <span
+                  class="key"
+                  title={freshFirst
+                    ? "The first edit ReviewGlass saw of this file: every line it added"
+                    : "The lines the latest edit brought, as they stand now"}
+                >
+                  <span class="swatch fresh" aria-hidden="true">+</span>
+                  {freshFirst ? "first edit seen" : "latest edit"}
+                  <b>{fresh.size}</b>
+                </span>
               {/if}
-            </div>
-            {#if ex.state === "running"}
-              <p class="ex-wait">Explaining…</p>
-            {:else if ex.state === "done"}
-              <div class="ex-text">{ex.text}</div>
-              {#if ex.truncated}
-                <p class="ex-note">The explanation hit its length limit and stops here.</p>
+              {#if mode !== "new" && older > 0}
+                <span class="key" title="Lines added by earlier edits, not yet committed">
+                  <span class="swatch older" aria-hidden="true">+</span>
+                  added earlier
+                  <b>{older}</b>
+                </span>
               {/if}
-            {:else if ex.state === "refused"}
-              <p class="ex-note">The model declined to explain this change: {ex.reason}</p>
-            {:else if ex.state === "failed"}
-              <p class="ex-note">{ex.message}</p>
-            {/if}
-          </div>
-        {/if}
-        {#if ex.state === "confirm" && exPath === current.path}
-          <!-- The first remote request of this installation: nothing has been sent. -->
-          <div class="disclosure" role="dialog" aria-modal="true" aria-label="What will leave this machine">
-            <h3>This is exactly what will leave this machine</h3>
-            <p class="help">
-              The first explanation through {ex.label} is sent only after you have seen it. Only
-              this hunk, its file's path and the declaration around it are sent. Your API key
-              goes in a header and is not shown. After you send it, later explanations go without
-              asking; Settings > Explain can show this again.
+              {#if removedLines > 0}
+                <span class="key" title="Lines removed since the baseline; a changed line shows as removed above and added below">
+                  <span class="swatch removed" aria-hidden="true">−</span>
+                  removed
+                  <b>{removedLines}</b>
+                </span>
+              {/if}
+              {#if mode === "file" && cuts.size > 0}
+                <span class="key" title="A red line between two rows: lines were removed there">
+                  <span class="swatch cut" aria-hidden="true"></span>
+                  lines removed here
+                  <b>{cuts.size}</b>
+                </span>
+              {/if}
+              {#if wordMarks}
+                <span class="key" title="In a changed line, the darker shade marks the part that changed">
+                  <span class="swatch word" aria-hidden="true"><i>ab</i><i>ab</i></span>
+                  the part that changed
+                </span>
+              {/if}
+              {#if mode === "new" && blocks.length > 1}
+                <span class="key">⋯ unchanged lines between are hidden</span>
+              {/if}
             </p>
-            <p class="req"><b>{ex.preview.method}</b> {ex.preview.url}</p>
-            <table class="hdrs">
-              <tbody>
-                {#each ex.preview.headers as [name, value] (name)}
-                  <tr><td>{name}</td><td>{value}</td></tr>
-                {/each}
-              </tbody>
-            </table>
-            <pre class="body">{ex.preview.body}</pre>
-            <div class="actions">
-              <button class="send" onclick={() => ex.state === "confirm" && void explainHunk(ex.index, ex.hunk, true)}>
-                Send it
-              </button>
-              <button onclick={closeExplanation}>Don't send</button>
-            </div>
-          </div>
-        {/if}
-        {#if mode !== "hunks"}
-          {#if fileFailure}
-            <p class="state bad">The core is not answering: {fileFailure}</p>
-          {:else if !file}
-            <p class="state">Reading…</p>
-          {:else if file.status !== "shown" || file.text === null}
-            <p class="state">{file.reason ?? "Nothing to show."}</p>
-          {:else if mode === "new"}
-            {#if blocks.length === 0}
-              <p class="state">
-                {file.fresh_from_previous
-                  ? "The latest edit brought no new lines: it only removed some, or wrote the same text again."
-                  : "Nothing new to show in this file."}
-                <button class="link" onclick={() => void openFile()}>Open the whole file</button>
-              </p>
-            {:else}
-              <div class="file new" role="document" aria-label="The new code alone, read-only">
-                {#each blocks as b, k (b.start)}
-                  {#if k > 0}
-                    <div class="gap" aria-hidden="true">⋯ lines {blocks[k - 1].start + blocks[k - 1].lines.length}–{b.start - 1} unchanged</div>
+          {/if}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolled box takes the arrow keys) -->
+          <div class="body" bind:this={viewEl} tabindex="0" role="group" aria-label="Changes">
+            {#if ex.state !== "idle" && ex.state !== "confirm" && exPath === current.path}
+              <!-- The explanation of one hunk, always with the backend it came through. -->
+              <div class="explanation" class:bad={ex.state === "failed"} role="region" aria-label="Explanation">
+                <div class="ex-head">
+                  <span class="ex-hunk" title={ex.hunk}>{ex.hunk}</span>
+                  <span class="ex-via">via {ex.label}</span>
+                  {#if ex.state === "running"}
+                    <button class="rg-button" onclick={cancelExplanation}>Cancel</button>
+                  {:else}
+                    <button class="rg-tool" onclick={closeExplanation} title="Close the explanation" aria-label="Close the explanation"
+                      ><Icon name="close" /></button
+                    >
                   {/if}
-                  {#each b.lines as text, j (b.start + j)}
-                    <div class="ln fresh" data-line={b.start + j}>
-                      <span class="n">{b.start + j}</span><span class="t">{text}</span>
-                    </div>
-                  {/each}
-                {/each}
+                </div>
+                {#if ex.state === "running"}
+                  <p class="ex-wait">Explaining…</p>
+                {:else if ex.state === "done"}
+                  <div class="ex-text">{ex.text}</div>
+                  {#if ex.truncated}
+                    <p class="ex-note">The explanation hit its length limit and stops here.</p>
+                  {/if}
+                {:else if ex.state === "refused"}
+                  <p class="ex-note">The model declined to explain this change: {ex.reason}</p>
+                {:else if ex.state === "failed"}
+                  <p class="ex-note">{ex.message}</p>
+                {/if}
               </div>
             {/if}
-          {:else}
-            <div class="file" role="document" aria-label="The whole file, read-only">
-              {#each lines as text, i (i)}
-                <div
-                  class="ln"
-                  class:added={added.has(i + 1)}
-                  class:fresh={fresh.has(i + 1)}
-                  class:cut={cuts.has(i + 1)}
-                  class:target={file.hunks[at]?.start === i + 1}
-                  data-line={i + 1}
-                  title={cuts.has(i + 1) ? "Lines removed above this one" : undefined}
-                >
-                  <span class="n">{i + 1}</span><span class="t">{text}</span>
+            {#if ex.state === "confirm" && exPath === current.path}
+              <!-- The first remote request of this installation: nothing has been sent. -->
+              <div class="disclosure" role="dialog" aria-modal="true" aria-label="What will leave this machine">
+                <h3>This is exactly what will leave this machine</h3>
+                <p class="help">
+                  The first explanation through {ex.label} is sent only after you have seen it. Only
+                  this hunk, its file's path and the declaration around it are sent. Your API key
+                  goes in a header and is not shown. After you send it, later explanations go without
+                  asking; Settings › Explain can show this again.
+                </p>
+                <p class="req"><b>{ex.preview.method}</b> {ex.preview.url}</p>
+                <table class="hdrs">
+                  <tbody>
+                    {#each ex.preview.headers as [name, value] (name)}
+                      <tr><td>{name}</td><td>{value}</td></tr>
+                    {/each}
+                  </tbody>
+                </table>
+                <pre class="body">{ex.preview.body}</pre>
+                <div class="actions">
+                  <button class="rg-button primary" onclick={() => ex.state === "confirm" && void explainHunk(ex.index, ex.hunk, true)}>
+                    Send it
+                  </button>
+                  <button class="rg-button" onclick={closeExplanation}>Don't send</button>
                 </div>
-              {/each}
-              {#if cuts.has(lines.length + 1)}
-                <div class="ln cut end" data-line={lines.length + 1} title="Lines removed at the end"></div>
+              </div>
+            {/if}
+            {#if mode !== "hunks"}
+              {#if fileFailure}
+                <p class="state bad">The core is not answering: {fileFailure}</p>
+              {:else if !file}
+                <p class="state">Reading…</p>
+              {:else if file.status !== "shown" || file.text === null}
+                <p class="state">{file.reason ?? "Nothing to show."}</p>
+              {:else if mode === "new"}
+                {#if blocks.length === 0}
+                  <p class="state">
+                    {file.fresh_from_previous
+                      ? "The latest edit brought no new lines: it only removed some, or wrote the same text again."
+                      : "Nothing new to show in this file."}
+                    <button class="rg-link" onclick={() => void openFile()}>Open the whole file</button>
+                  </p>
+                {:else}
+                  <div class="file new" role="document" aria-label="The new code alone, read-only">
+                    {#each blocks as b, k (b.start)}
+                      {#if k > 0}
+                        <div class="gap" aria-hidden="true">⋯ lines {blocks[k - 1].start + blocks[k - 1].lines.length}–{b.start - 1} unchanged</div>
+                      {/if}
+                      {#each b.lines as text, j (b.start + j)}
+                        <div class="ln fresh" data-line={b.start + j}>
+                          <span class="n">{b.start + j}</span><span class="t">{text}</span>
+                        </div>
+                      {/each}
+                    {/each}
+                  </div>
+                {/if}
+              {:else}
+                <div class="file" role="document" aria-label="The whole file, read-only">
+                  {#each lines as text, i (i)}
+                    <div
+                      class="ln"
+                      class:added={added.has(i + 1)}
+                      class:fresh={fresh.has(i + 1)}
+                      class:cut={cuts.has(i + 1)}
+                      class:target={file.hunks[at]?.start === i + 1}
+                      data-line={i + 1}
+                      title={cuts.has(i + 1) ? "Lines removed above this one" : undefined}
+                    >
+                      <span class="n">{i + 1}</span><span class="t">{text}</span>
+                    </div>
+                  {/each}
+                  {#if cuts.has(lines.length + 1)}
+                    <div class="ln cut end" data-line={lines.length + 1} title="Lines removed at the end"></div>
+                  {/if}
+                </div>
               {/if}
-            </div>
-          {/if}
-        {:else if current.unified}
-          <div class="rendered">{@html rendered}</div>
-        {:else}
-          <p class="state">{current.reason ?? "Nothing to show."}</p>
+            {:else if current.unified}
+              <div class="rendered">{@html rendered}</div>
+            {:else}
+              <p class="state">{current.reason ?? "Nothing to show."}</p>
+            {/if}
+          </div>
         {/if}
-      {/if}
-    </section>
-  </div>
-  {#if tab.unreadable > 0}
-    <p class="state">{tab.unreadable} event file(s) could not be read on the last pass.</p>
+      </section>
+    </div>
+    {#if tab.unreadable > 0}
+      <p class="unread">
+        {tab.unreadable} edit {tab.unreadable === 1 ? "record" : "records"} could not be read on the
+        last pass; the list may miss {tab.unreadable === 1 ? "that edit" : "those edits"}.
+      </p>
+    {/if}
   {/if}
-{/if}
+</div>
 
 <style>
-  .state {
-    color: var(--muted);
-    max-width: 60ch;
-  }
-  .state code {
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: var(--line);
-  }
-  .bad {
-    color: var(--bad);
-  }
-  /* The file list and the hunk side by side, each scrolling on its own inside the
-     drawer's height. The list stops growing at 260 px, so a drawer dragged wider
-     (adr.rg.021) gives the width to the code. */
-  .diff {
-    display: grid;
-    grid-template-columns: minmax(170px, min(30%, 260px)) minmax(0, 1fr);
-    gap: 12px;
+  .tab {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s2);
     height: 100%;
     min-height: 0;
+    container-type: inline-size;
   }
-  .diff.filtered {
-    height: calc(100% - 26px);
-  }
-  .filter {
-    margin: 0 0 6px;
-    font-size: 12px;
+  .state {
+    margin: 0;
+    padding: var(--s2) 0;
+    max-width: 60ch;
     color: var(--muted);
   }
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
-    text-decoration: underline;
+  .state.bad {
+    color: var(--bad);
+  }
+  .unread {
+    flex: none;
+    margin: 0;
+    color: var(--warn);
+  }
+  .mono {
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .scope {
+    display: flex;
+    flex: none;
+    gap: var(--s3);
+    color: var(--muted);
+  }
+  .scope-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .scope strong {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .scope .rg-link {
+    flex: none;
+  }
+  /* The file list and the diff side by side, each scrolling on its own inside the
+     drawer's height. The list stops growing at 280 px, so a drawer dragged wider
+     (adr.rg.021) gives the width to the code; in a narrow window the list goes on top. */
+  .diff {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(190px, min(30%, 280px)) minmax(0, 1fr);
+    gap: var(--s3);
+    min-height: 0;
+  }
+  @container (max-width: 520px) {
+    .diff {
+      grid-template: minmax(60px, 28%) minmax(0, 1fr) / minmax(0, 1fr);
+      gap: var(--s2);
+    }
+    .diff .files {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
   }
   .files,
   .files ul {
@@ -840,25 +919,25 @@
     top: 0;
     z-index: 1;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
     width: 100%;
+    min-height: 30px;
     text-align: left;
-    padding: 5px 8px 4px 4px;
+    padding: 0 var(--s2) 0 2px;
     border: 0;
     border-bottom: 1px solid var(--line);
     background: var(--bg);
     color: var(--fg);
     font: inherit;
-    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
   }
   .ghead:hover {
-    background: var(--raised);
+    background: var(--hover);
   }
   .caret {
-    width: 1em;
+    flex: none;
     color: var(--muted);
   }
   .gname {
@@ -869,6 +948,7 @@
     white-space: nowrap;
   }
   .gcount {
+    flex: none;
     color: var(--muted);
     font-weight: normal;
     font-variant-numeric: tabular-nums;
@@ -883,134 +963,151 @@
     gap: 1px;
     width: 100%;
     text-align: left;
-    padding: 5px 8px;
+    padding: 6px var(--s2);
     border: 0;
     border-left: 3px solid transparent;
     background: transparent;
     color: var(--fg);
     font: inherit;
+    line-height: 1.4;
     cursor: pointer;
   }
   .files .file:hover {
-    background: var(--raised);
+    background: var(--hover);
   }
   .files .file.active {
     border-left-color: var(--accent);
     background: var(--raised);
   }
   .files .fname {
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: 12px;
-    word-break: break-all;
+    font-family: var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .files .active .fname {
+    font-weight: 600;
   }
   .files .place {
-    font-size: 11px;
     color: var(--muted);
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
   .meta {
     display: flex;
-    gap: 8px;
-    font-size: 11px;
+    flex-wrap: wrap;
+    gap: 0 var(--s2);
     color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
   .stat {
     color: var(--fg);
-    font-variant-numeric: tabular-nums;
   }
   .stat.muted {
     color: var(--muted);
   }
   .view {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     min-width: 0;
-    overflow: auto;
     min-height: 0;
   }
   .view header {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 10px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    margin-bottom: 8px;
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: 12px;
-    position: sticky;
-    left: 0;
+    column-gap: var(--s3);
+    flex: none;
   }
   .view header .path {
+    font-family: var(--mono);
+    font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 100%;
   }
-  .view .root {
-    color: var(--muted);
-    font-size: 11px;
-  }
-  .controls {
-    margin-left: auto;
-    display: inline-flex;
-    gap: 8px;
-    align-items: center;
-    font-family: system-ui, sans-serif;
-  }
-  .toggle {
-    display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: 4px;
+  .view header .root {
+    grid-column: 1 / -1;
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
   }
-  .toggle button,
-  .nav button {
-    border: 0;
-    background: transparent;
-    color: var(--fg);
-    font: inherit;
-    font-size: 11px;
-    padding: 2px 8px;
-    cursor: pointer;
-  }
-  .toggle button:hover,
-  .nav button:hover {
-    background: var(--raised);
-  }
-  .toggle button.active {
-    background: var(--accent);
-    color: #fff;
-  }
-  .nav {
+  .controls,
+  .nav,
+  .toggle {
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    font-size: 11px;
+  }
+  .controls {
+    gap: var(--s2);
+  }
+  .nav {
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
-  .nav button {
-    font-size: 14px;
-    line-height: 1;
-    padding: 1px 6px;
+  .toggle .on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .toggle .on {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .body {
+    position: relative; /* diff2html places its line numbers absolutely: they scroll with it */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    border-top: 1px solid var(--line);
+  }
+
+  /* diff2html's table: as wide as its longest line, scrolled by the box around it, so
+     the sideways scroll bar is always in sight. */
+  .rendered {
+    width: max-content;
+    min-width: 100%;
   }
   .rendered :global(.d2h-file-header) {
     display: none;
   }
   .rendered :global(.d2h-wrapper) {
-    font-size: 12px;
+    font-size: var(--text);
+  }
+  .rendered :global(.d2h-file-wrapper) {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .rendered :global(.d2h-file-diff) {
+    overflow: visible;
+  }
+  .rendered :global(.d2h-diff-table) {
+    font-family: var(--mono);
+    font-size: var(--text);
   }
   /* The hunk header opens the whole file, so it is read: diff2html's dim grey on its
-     blue ground was 2-3:1 in either theme, the drawer's muted grey is over 4.5:1. */
+     blue ground was 2-3:1 in either theme, the muted grey is over 4.5:1. */
   .rendered :global(.d2h-info) {
     cursor: pointer;
     color: var(--muted);
+  }
+  .rendered :global(tr[role="button"]:hover .d2h-info) {
+    color: var(--fg);
+    text-decoration: underline;
   }
   .rendered :global(tr[role="button"]:focus-visible) {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
-  /* diff2html's table follows the theme (colorScheme auto). In the dark theme its
-     ground is the drawer's own, so the table does not sit on a darker slab. */
+  /* The table follows the theme (colorScheme auto), on the drawer's own ground. */
   .rendered {
+    --d2h-bg-color: var(--bg);
     --d2h-dark-bg-color: var(--bg);
+    --d2h-dark-color: var(--fg);
+    /* The line numbers are read too: 2.1:1 and 3.1:1 as diff2html draws them. */
+    --d2h-dim-color: var(--muted);
+    --d2h-dark-dim-color: var(--muted);
     /* One meaning per colour: yellow is ReviewGlass's mark for the latest edit, so
        diff2html's yellow for the two halves of a changed line gives way to its own
        removed red and added green. The changed part keeps its darker shade. */
@@ -1035,25 +1132,17 @@
   }
   /* Novice mode: the Explain button on a hunk header, the explanation, the disclosure. */
   .rendered :global(button.rg-explain) {
-    margin-left: 12px;
-    padding: 1px 8px;
-    border: 1px solid #9bb4e6;
-    border-radius: 4px;
-    background: #eef3fd;
-    color: #1d4fb8;
-    font: 11px system-ui, sans-serif;
-    cursor: pointer;
+    margin: 2px var(--s3) 2px 0;
+    min-height: 24px;
+    padding: 0 var(--s2);
     vertical-align: middle;
   }
-  .rendered :global(button.rg-explain:hover) {
-    background: #dce7fb;
-  }
   .explanation {
-    margin: 0 0 10px;
-    padding: 8px 10px;
+    margin: var(--s2) 0;
+    padding: var(--s2) var(--s3);
     border: 1px solid var(--line);
     border-left: 3px solid var(--accent);
-    border-radius: 6px;
+    border-radius: var(--radius);
     background: var(--raised);
     position: sticky;
     left: 0;
@@ -1063,69 +1152,61 @@
   }
   .ex-head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 10px;
-    font-size: 11px;
+    align-items: center;
+    gap: var(--s3);
     color: var(--muted);
   }
   .ex-hunk {
-    font-family: ui-monospace, Consolas, monospace;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
   }
   .ex-via {
-    flex: 1;
-  }
-  .ex-head button {
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: transparent;
-    color: var(--fg);
-    font: inherit;
-    padding: 1px 8px;
-    cursor: pointer;
+    flex: 1 0 auto;
   }
   .ex-text {
     margin-top: 6px;
     white-space: pre-wrap;
-    font: 13px/1.5 system-ui, sans-serif;
-    max-width: 90ch;
+    max-width: 80ch;
   }
   .ex-wait,
   .ex-note {
     margin: 6px 0 0;
-    font-size: 12px;
     color: var(--muted);
   }
   .explanation.bad .ex-note {
     color: var(--bad);
   }
   .disclosure {
-    margin: 0 0 10px;
-    padding: 10px 12px;
+    margin: var(--s2) 0;
+    padding: var(--s3);
     border: 2px solid var(--warn);
-    border-radius: 8px;
+    border-radius: var(--radius-card);
     background: var(--bg);
     position: sticky;
     left: 0;
   }
   .disclosure h3 {
-    margin: 0 0 4px;
-    font-size: 13px;
+    margin: 0 0 var(--s1);
+    font-size: var(--text-title);
+    font-weight: 600;
   }
   .disclosure .help {
-    margin: 0 0 8px;
-    font-size: 12px;
+    margin: 0 0 var(--s2);
     color: var(--muted);
     max-width: 80ch;
   }
   .disclosure .req {
-    margin: 0 0 4px;
-    font: 12px ui-monospace, Consolas, monospace;
+    margin: 0 0 var(--s1);
+    font-family: var(--mono);
     word-break: break-all;
   }
   .disclosure .hdrs {
     border-collapse: collapse;
-    font: 11px ui-monospace, Consolas, monospace;
+    font-family: var(--mono);
     margin-bottom: 6px;
   }
   .disclosure .hdrs td {
@@ -1134,43 +1215,26 @@
   }
   .disclosure .body {
     max-height: 220px;
-    overflow: auto;
-    margin: 0 0 8px;
-    padding: 6px 8px;
+    margin: 0 0 var(--s3);
+    padding: var(--s2);
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--radius);
     background: var(--raised);
-    font: 11px/1.4 ui-monospace, Consolas, monospace;
+    font: var(--text) / 1.45 var(--mono);
     white-space: pre-wrap;
   }
   .disclosure .actions {
     display: flex;
-    gap: 8px;
-  }
-  .disclosure button {
-    padding: 3px 12px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: transparent;
-    color: var(--fg);
-    font: 12px system-ui, sans-serif;
-    cursor: pointer;
-  }
-  .disclosure button.send {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
+    gap: var(--s2);
   }
   .legend {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 14px;
-    margin: -2px 0 8px;
-    font-size: 11px;
+    gap: 2px var(--s3);
+    margin: 0;
     color: var(--muted);
-    position: sticky;
-    left: 0;
   }
   .key {
     display: inline-flex;
@@ -1190,10 +1254,10 @@
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    width: 18px;
-    height: 14px;
+    width: 20px;
+    height: 17px;
     border-radius: 2px;
-    font: 600 11px/1 ui-monospace, Consolas, monospace;
+    font: 600 var(--text) / 1 var(--mono);
     color: var(--fg);
   }
   .swatch.older {
@@ -1233,13 +1297,13 @@
   .view {
     --fresh-bg: #fff1a8;
     --fresh-fg: #1b1b1b;
-    --fresh-bar: #d9a400;
+    --fresh-bar: #a87b00;
     /* diff2html's own colours, light and dark (--d2h-ins-bg-color and its dark twin,
        and so on), named here for the legend. */
     --older-bg: #dfd;
-    --older-line: #b4e2b4;
+    --older-line: #4d8f4d;
     --removed-bg: #fee8e9;
-    --removed-line: #e9aeae;
+    --removed-line: #c26a6a;
     --added-mark: #97f295;
     --removed-mark: #ffb6ba;
     /* The changed part of a line the latest edit brought: a stronger highlighter. */
@@ -1247,10 +1311,11 @@
     --cut: #cf222e;
   }
   .file {
+    font-family: var(--mono);
+  }
+  .body > .file {
     width: max-content;
     min-width: 100%;
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: 12px;
     line-height: 1.45;
   }
   @media (prefers-color-scheme: dark) {
@@ -1259,9 +1324,9 @@
       --fresh-fg: #f2f2f2;
       --fresh-bar: #e0b400;
       --older-bg: rgba(46, 160, 67, 0.15);
-      --older-line: rgba(46, 160, 67, 0.4);
+      --older-line: #4d9a5b;
       --removed-bg: rgba(248, 81, 73, 0.1);
-      --removed-line: rgba(248, 81, 73, 0.4);
+      --removed-line: #c8625c;
       --added-mark: rgba(46, 160, 67, 0.4);
       --removed-mark: rgba(248, 81, 73, 0.4);
       --fresh-mark: #7a6614;
@@ -1270,12 +1335,13 @@
   }
   .file .ln.fresh {
     background: var(--fresh-bg);
+    color: var(--fresh-fg);
     box-shadow: inset 3px 0 0 var(--fresh-bar);
   }
   .file.new .gap {
     padding: 4px 0 4px 4.5em;
     color: var(--muted);
-    font-style: italic;
+    font-family: var(--sans);
   }
   .ln {
     display: flex;

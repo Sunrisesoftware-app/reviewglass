@@ -15,6 +15,8 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Diff from "$lib/panel/Diff.svelte";
+  import Icon, { type IconName } from "$lib/Icon.svelte";
+  import { press } from "$lib/press";
   import { selection, follow, followSaw, type FollowSaw, type FollowStatus } from "$lib/panel/selection.svelte";
 
   const win = getCurrentWindow();
@@ -36,11 +38,11 @@
   type Side = "left" | "right" | "above" | "below";
   /** The side of the glass the window is attached to; null: free. */
   let attached = $state<Side | null>(null);
-  const SIDES: { side: Side; glyph: string; name: string }[] = [
-    { side: "left", glyph: "◧", name: "left of" },
-    { side: "right", glyph: "◨", name: "right of" },
-    { side: "above", glyph: "⬒", name: "above" },
-    { side: "below", glyph: "⬓", name: "below" },
+  const SIDES: { side: Side; icon: IconName; name: string }[] = [
+    { side: "left", icon: "side-left", name: "left of" },
+    { side: "right", icon: "side-right", name: "right of" },
+    { side: "above", icon: "side-above", name: "above" },
+    { side: "below", icon: "side-below", name: "below" },
   ];
   function attach(side: Side) {
     void invoke("diffwin_attach", { side });
@@ -103,45 +105,44 @@
   });
 </script>
 
-<div class="diffwin">
+<div class="diffwin rg-surface">
   <header role="toolbar" aria-label="Diff window" tabindex="-1" onpointerdown={startMove}>
-    <span class="title" title="Drag to move the window; drop it beside the glass to attach it there">
-      Diff{" — "}{#if selection.name}<b>{selection.name}</b>{:else}every session{/if}
+    <span
+      class="title"
+      title={`Diff — ${selection.name ?? "all sessions"}\nDrag to move the window; drop it beside the glass to attach it there`}
+    >
+      Diff{" — "}{#if selection.name}<b>{selection.name}</b>{:else}all sessions{/if}
     </span>
     {#if attached === null}
-      <span class="hint">free — drag beside the glass to attach</span>
+      <span class="hint" title="Free: this window stays where it is put. Drag it beside the glass, or press a side, to attach it"
+        >free — drag beside the glass to attach</span
+      >
     {/if}
     <span class="sides" role="group" aria-label="Attach to a side of the glass">
       {#each SIDES as s (s.side)}
         <button
-          class="side"
+          class="rg-tool"
           class:on={attached === s.side}
           aria-pressed={attached === s.side}
           title={attached === s.side
             ? `Attached ${s.name} the glass: it follows the glass's place and size`
             : `Attach ${s.name} the glass`}
           aria-label={`Attach ${s.name} the glass`}
-          onpointerdown={(e) => {
-            e.stopPropagation();
-            if (e.button === 0) attach(s.side);
-          }}>{s.glyph}</button
+          {...press(() => attach(s.side))}><Icon name={s.icon} /></button
         >
       {/each}
     </span>
     <button
-      class="close"
-      title="Close the diff window (Ctrl+Alt+D, or the glass's ⧉)"
+      class="rg-tool quit"
+      title="Close the diff window (Ctrl+Alt+D, or Diff on the glass's bar)"
       aria-label="Close the diff window"
-      onpointerdown={(e) => {
-        e.stopPropagation();
-        close();
-      }}>✕</button
+      {...press(close)}><Icon name="close" /></button
     >
   </header>
   {#if follow.saw && !follow.saw.session_id}
     <p class="unmatched" role="status">
       The pane "{follow.saw.title}" names no session ReviewGlass can find (live, or in the
-      last three days' transcripts), so the diff still shows {selection.name ? `"${selection.name}"` : "every session"}.
+      last three days' transcripts), so the diff still shows {selection.name ? `"${selection.name}"` : "all sessions"}.
     </p>
   {/if}
   <section>
@@ -153,61 +154,36 @@
 </div>
 
 <style>
-  :global(html, body) {
-    margin: 0;
-    overflow: hidden;
-  }
-  /* The drawer's theme, so the two read alike. */
   .diffwin {
-    --bg: #ffffff;
-    --fg: #1b1b1b;
-    --muted: #6a6a6a;
-    --line: #e0e0e0;
-    --raised: #f6f6f6;
-    --accent: #2f6feb;
-    --warn: #b06000;
-    --bad: #b32020;
     position: relative;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     width: 100vw;
     height: 100vh;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    color: var(--fg);
-    font: 13px system-ui, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    .diffwin {
-      --bg: #1a1a1c;
-      --fg: #ececec;
-      --muted: #9a9a9a;
-      --line: #333336;
-      --raised: #232326;
-      --accent: #6ba1ff;
-      --warn: #e0a34a;
-      --bad: #ff8080;
-    }
+    border: 1px solid var(--control);
   }
   header {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--s2);
     flex: 0 0 auto;
-    padding: 4px 6px 4px 12px;
-    background: #202020;
-    color: #eee;
+    height: 38px;
+    padding: 0 6px 0 var(--s3);
+    border-bottom: 1px solid var(--line);
+    background: var(--chrome);
     cursor: move;
     user-select: none;
   }
   .title {
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 0;
+    min-width: 6em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+  }
+  .title b {
+    font-weight: 600;
   }
   .hint {
     flex: 0 1 auto;
@@ -215,57 +191,31 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 11px;
-    color: #aaa;
+    color: var(--muted);
+  }
+  /* Without the room, the side buttons (none lit) and the tooltip say it. */
+  @media (max-width: 560px) {
+    .hint {
+      display: none;
+    }
   }
   .sides {
     display: flex;
     gap: 2px;
     flex: 0 0 auto;
   }
-  .side {
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: #bbb;
-    font: inherit;
-    font-size: 14px;
-    line-height: 1;
-    padding: 3px 5px;
-    cursor: pointer;
-  }
-  .side:hover {
-    background: #3a3a3a;
-    color: #fff;
-  }
-  .side.on {
-    background: #2f6feb;
-    color: #fff;
-  }
-  .close {
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: #eee;
-    font: inherit;
-    padding: 2px 8px;
-    cursor: pointer;
-  }
-  .close:hover {
-    background: #b32020;
-  }
   .unmatched {
     margin: 0;
-    padding: 6px 12px;
-    font-size: 12px;
+    padding: 6px var(--s3);
     color: var(--warn);
     border-bottom: 1px solid var(--line);
+    overflow-wrap: anywhere;
   }
   section {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-    padding: 10px 12px;
+    padding: 10px var(--s3);
   }
   .grip {
     position: absolute;
