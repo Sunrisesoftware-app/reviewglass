@@ -5,6 +5,56 @@ lesson that becomes a rule moves into `CLAUDE.md`; a lesson that becomes a decis
 becomes an ADR (`docs/adr/`, rendered from the Atlas model). This file keeps the ones
 that are neither yet, and the story behind the ones that are.
 
+## "Which half of the screen" needs an answer for the exact middle (2026-12-26)
+
+The dock snaps to the corner its centre is nearest to. That night its sizes had just
+become logical pixels, and at 150 % scaling on a 1920x1080 screen the default drawer was
+taller than the work area. It was cut to fit, from margin to margin, so its centre was
+exactly the screen's middle. The rule asked "is the centre past the middle?", the answer
+was no, and no meant the top. Opening the drawer of a dock in a bottom corner would have
+moved it to the top one and stored that. The independent review found it. The tests had a
+drawer cut to a small screen and checked its size; none asked which corner it was in.
+
+Lesson: a rule that splits a line in two decides what the exact middle means. Here it says
+nothing about the side, so the corner the dock had stands. And a size that is cut to fit
+is a case of its own for every rule that reads the window, not only for the one that cuts.
+
+## Parallel workers with one scratch folder overwrite each other (2026-12-25)
+
+Several agents worked at once, each in a git worktree of its own, and shared one folder
+for temporary files. Two of them wrote a helper script under the same name. One
+overwrote the other's, and one ran the other's script by mistake. It was noticed, and
+nothing was committed from it. Lesson: a worktree separates the repository and nothing
+else. Each parallel worker gets a private scratch folder, named for it, before it starts.
+
+## A merge without conflicts can still be wrong (2026-12-25)
+
+Two branches each passed the gates. In one, a start-up change removed the only use of
+`Engine::is_still` outside the tests, and the function was marked `#[cfg(test)]`
+(`24ea9ba`). In the other (`48e4438`), the fix for the dock's Still began to use it
+in the app. The two edits touched different lines, git merged them without a word, and the
+merged tree did not build: the function it called existed only in tests (`8a14247`).
+Lesson: git compares lines, not meaning. The gates run on the merged tree after every
+merge; a green branch says nothing about the sum.
+
+## A lock held across a child process is a lock held across a window call (2026-12-25)
+
+The rule of 8.10.2026 said: no lock across a window call. The audit found its other forms.
+The diff loop held the list's locks while it ran git, five processes a path, and at the
+start a path for every file edited in the last hour. The Diff tab's commands waited for the
+same locks on the main thread, so opening the tab could freeze every window for as long as
+git took. Measured under load: 20 git calls, 14.6 s. The arrow keys' lock was held the
+same way, through a reading of the Claude app: the guard was taken in an `if let`
+condition, and in edition 2021 such a guard lives to the end of the body.
+
+This may be what hung the app on 23.11.2026. The defect is certain; the link is the audit
+engineer's inference, about 60 % by their own estimate, and nothing has proven it.
+
+Lesson: no lock is held across anything that leaves the process: a window, UI Automation, a
+child process, a file someone else owns. Copy out, let go, call, then put the answer in.
+Take the value out in a `let` of its own before an `if let` or a `match`. And give every
+child process a time limit.
+
 ## A watchdog that sleeps when nothing is shown cannot see a hang then (2026-11-23)
 
 Build 1944bf0 hung once, with the glass hidden; Windows closed it after five minutes

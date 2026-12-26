@@ -46,6 +46,14 @@ modules, connections and decisions; the spec is its prose.
 
 - Verify before declaring done: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test`, `pnpm check`. CI on windows-latest runs the same and is the gate.
+- See a page without the app: `pnpm build`, then `node scripts/ui-harness/shoot.mjs`
+  (`--only <name>`). It renders every window's every state in headless Edge, both themes,
+  and measures contrast, text size, targets and names. The real windows (placement,
+  transparency, click-through) still need the release build.
+- The icons come from the SVGs in `docs/media/logo/`: edit those and run
+  `python docs/media/logo/make-icons.py`, never the files in `src-tauri/icons`.
+- Run the gates on the merged tree after every merge, not only on the branches. Each
+  parallel agent gets its own worktree and its own scratch folder.
 - Build the release and run it: `pnpm tauri build`, then launch
   `src-tauri/target/release/reviewglass.exe` (the Desktop and Start Menu shortcuts point
   there). Stop the running instance first — it holds the config file. Measure on the
@@ -73,8 +81,8 @@ modules, connections and decisions; the spec is its prose.
 4. **`docs/adr/`** — the decisions, rendered from the Atlas model; `README.md` there is
    the index.
 5. **`docs/LESSONS.md`** — the pitfalls, with the story behind the rules above.
-6. **`docs/REVIEWGLASS-SPEC.md`** — the product and architecture specification (v0.5,
-   23.11.2026; 3 the product decisions D1-D10, 5.6 the line for other applications, 6.3
+6. **`docs/REVIEWGLASS-SPEC.md`** — the product and architecture specification (v0.6,
+   26.12.2026; 3 the product decisions D1-D11, 5.6 the line for other applications, 6.3
    the module contracts, 7 the roadmap in the owner's order, 8.2 how updates arrive). `docs/NAME-CLEARANCE.md` holds the name research.
 7. Atlas (optional but useful): system `reviewglass` — `atlas_get_workspace` for status
    and thread, `atlas_get_rationale` for the ADRs as the model holds them.
@@ -113,12 +121,19 @@ collector replaced it in `settings.json` on 11.9.2026.
   from its files.
 - **The name** (D4, adr.rg.008): kept by the owner on 13.11.2026. Two e-commerce review
   services still trade as ReviewGlass (`.com`, `.app`); the research is
-  `docs/NAME-CLEARANCE.md`; spec v0.5 says so (D4, P8). Claude is named in what the tool is
+  `docs/NAME-CLEARANCE.md`; the spec says so (D4, P8). Claude is named in what the tool is
   for, never in its name.
 - **P7** (packaging) started 23.11.2026 with adr.rg.037 (updates: GitHub Releases and
   winget, the app never fetches one) and adr.rg.038 (the Claude Code integration is a
   visible step in Settings > Claude Code with an undo; the installer places files only,
-  the uninstaller runs `reviewglass.exe --remove-integration`).
+  the uninstaller runs `reviewglass.exe --remove-integration`). Steps 1-4 are built; step
+  5 is open: install, upgrade and uninstall on a clean Windows 11, then the owner
+  publishes the draft.
+- **Session 14 (25-26.12.2026), v0.2.0, an overnight session towards daily use**: the mark
+  (adr.rg.043), Start with Windows (adr.rg.039), the housekeeping list (adr.rg.040; 003 and
+  033 amended), an audit for hangs, recovery and changing screens (adr.rg.041, 042,
+  proposed), one look for every window (adr.rg.044, proposed). The owner's look is still to
+  come; what was seen on the release build is in the CHANGELOG's live checks.
 
 ## Layout
 
@@ -132,21 +147,31 @@ collector replaced it in `settings.json` on 11.9.2026.
 | `src-tauri/src/notifier.rs` | `rg.notifier`: threshold logic (delivery is in `panel.rs`) |
 | `src-tauri/src/dock.rs` | `rg.dock-window`: the strip, its corner, and the drawer that is the panel (adr.rg.020) |
 | `src-tauri/src/panel.rs` | usage loop thread, the drawer's tab commands, alert settings |
-| `src-tauri/src/config.rs` | `rg.config-store`: atomic JSON, corrupt-file recovery |
-| `src-tauri/src/spool.rs` | `rg.spool`: paths (`~/.reviewglass/spool`), atomic write, safe file names |
+| `src-tauri/src/config.rs` | `rg.config-store`: atomic JSON, one save at a time, a mistyped field costs that field, corrupt-file recovery |
+| `src-tauri/src/spool.rs` | `rg.spool`: paths (`~/.reviewglass/spool`), atomic write, safe file names, how long a record stays |
 | `src-tauri/src/bin/hook.rs` | `rg.hook-collector` (PostToolUse → `spool/events`) |
 | `src-tauri/src/diff/` | `rg.diff-service` and the events reader: git diff per changed path, the Diff tab's data |
 | `src-tauri/src/explain/` | `rg.explain-service` (provider-agnostic) and `backend/` (`rg.explain-backend`: local, remote, the key in Credential Manager) — the only place a provider is named |
 | `src-tauri/src/follow_session.rs` | Follow chooses the session (adr.rg.022): the Code pane's header title under the cursor, by UI Automation; `uia::Reader` also serves the frame (lock_at, neighbour, the header title through the tree) |
-| `src-tauri/src/frame.rs` | the frame (adr.rg.026–027): a click locks the glass to a pane, the windows in front, the arrow steps, the locked pane's neighbour |
+| `src-tauri/src/frame.rs` | the frame (adr.rg.026–027): a click locks the glass to a pane, the windows in front (a second Claude window too), the arrow steps, the locked pane's neighbour |
 | `src-tauri/src/diffwin.rs` | the diff window (adr.rg.028, adr.rg.034): created on open, attached to a side of the glass and following it, or free where the user left it |
 | `src-tauri/src/picture.rs` | the drawer's own picture (adr.rg.025): WebView2 CapturePreview → clipboard and Pictures\ReviewGlass |
+| `src-tauri/src/integration.rs` | `rg.installer-integration` (adr.rg.038): Connect and Disconnect, the collectors refreshed at every start; `src-tauri/windows/hooks.nsh` is the installer's side |
+| `src-tauri/src/about.rs` | the version and the releases page's fixed address |
+| `src-tauri/src/autostart.rs` | Start with Windows (adr.rg.039): the user's Run key, its states, the marker that carries it over an upgrade |
+| `src-tauri/src/revive.rs` | recovery (adr.rg.042): a dead page loaded again, a lost browser process restarts the app within a budget (`~/.reviewglass/restarts.json`) |
+| `src-tauri/src/display.rs` | the screens changed (adr.rg.041): the dock to its corner, the glass and the diff window only if out of reach; logical and physical pixels |
 | `src-tauri/src/session_end.rs` | Windows ending the session (shutdown, restart, sign-out) ends the process before tao destroys its loop |
-| `src-tauri/src/stall.rs` | the stall log, `~/.reviewglass/stall.log`: a line per slow stage of the glass's picture, a summary a minute |
+| `src-tauri/src/stall.rs` | the stall log, `~/.reviewglass/stall.log`: a line per slow stage of the glass's picture, a summary a minute; also what recovery, the capture and the screens did |
 | `src-tauri/src/probe.rs` | the structure recorder (adr.rg.032): other applications' structure at a click, to `~/.reviewglass/measurements` |
 | `src-tauri/src/diff/worktree.rs` | a session's project's uncommitted changes, for a chosen session with no recent edit (adr.rg.031) |
 | `src-tauri/src/bin/statusline.rs` | `rg.statusline-collector` |
-| `src/routes/glass`, `dock`, `halo`, `finder` | the four windows; `src/lib/panel/` holds the drawer's tabs (Sessions, Diff, Settings) |
+| `src/routes/glass`, `dock`, `halo`, `finder`, `diffwin` | the five windows; `src/lib/panel/` holds the drawer's tabs (Sessions, Diff, Settings), `StartWithWindows.svelte` and `quota.ts` (the quota's figures in words, for the dock and the tab) |
+| `src/lib/theme.css` | the one source of the look (adr.rg.044): light and dark tokens, type, focus ring, shared classes |
+| `src/lib/Icon.svelte`, `Mark.svelte`, `press.ts` | the line icons, the mark, a bar button that answers pointer and keyboard |
+| `scripts/ui-harness/` | renders and audits every window's states without the app; its README lists the flags |
+| `docs/media/logo/` | the mark's SVGs and `make-icons.py` |
+| `scripts/check-version.mjs`, `winget-manifest.mjs` | one version in every manifest; winget's files for a release |
 | `scripts/adr-from-model.mjs` | renders `docs/adr/` from the Atlas model |
 
 ## Lessons that became rules
@@ -188,13 +213,23 @@ Full stories in `docs/LESSONS.md`. The short forms:
 - **The application you read changes under you** (30.9.2026). The Claude app renamed its
   main page and a sidebar click locked the whole window. Read what the app exposes now
   before reading ReviewGlass's code; guard a reading with a second check.
-- **A lock held across a window call waits for the main thread forever** (8.10.2026). The
-  rider held the picture's lock while asking the glass for its place; the main thread
-  waited on that lock; the app hung. Copy a value out before any window call from a
-  background thread; a command sharing a lock with one runs `async`.
+- **No lock across anything that leaves the process** (8.10.2026, widened 25.12.2026): a
+  window, UI Automation, a child process, a file someone else owns. The rider held the
+  picture's lock while asking the glass for its place, and the app hung; the diff loop held
+  its locks across git while the main thread waited. Copy the value out, let go, then
+  call; a command sharing a lock with a background thread runs `async`. In edition 2021 a
+  guard in an `if let` condition lives through the whole body: take it in a `let` first.
 - **A watchdog that sleeps when nothing is shown cannot see a hang then** (23.11.2026).
   The main-thread probe slept with the glass hidden, and a hang left no line. "Is it
   alive" is probed whatever is on screen; a hung app has a way out outside itself (the
   Start Menu's Stop ReviewGlass).
+- **A merge without conflicts can still be wrong** (25.12.2026). One branch marked a
+  function test-only, another began to use it; git merged both and the build broke. The
+  gates run on the merged tree.
+- **Parallel workers need separate scratch folders** (25.12.2026). A worktree separates the
+  repository only; one agent ran another's helper script.
+- **A rule about halves needs an answer for the exact middle** (26.12.2026). A drawer cut to
+  the screen is centred on it, and the dock would have changed corners. Nothing said means
+  nothing changed: the corner it had stands.
 - **A control the user can see beats a rule the app infers** (30.9.2026). The drag-placed
   rule (adr.rg.029) still let the glass jump; Lock here (adr.rg.030) did not.
