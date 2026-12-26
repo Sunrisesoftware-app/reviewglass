@@ -1,0 +1,20 @@
+# The licences ReviewGlass may ship, for `cargo about` and for the JavaScript side of
+# scripts/notices.mjs, which reads the same list. In order of preference: where a crate
+# offers a choice, the first one here that it offers is the one used.
+#
+# This is what is present today and can go with an Apache-2.0 application. A dependency
+# under anything else (GPL, LGPL, AGPL, a licence nobody has read) stops the generation.
+# Adding a line here is a decision, not a fix: read the licence first.
+accepted = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "Unicode-3.0",
+  "Zlib",
+  # File-level copyleft: fine for a dependency used as published. A changed copy of such
+  # a crate would have to be published itself.
+  "MPL-2.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
