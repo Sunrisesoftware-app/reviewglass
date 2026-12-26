@@ -13,11 +13,11 @@ throwaway Windows in a window), checks what should be there after each step, and
 report. This PC's own ReviewGlass, Claude Code settings and registry are not touched.
 
 ```powershell
-pwsh scripts/install-test/run.ps1 -Tag v0.2.0 -From v0.1.0
+pwsh scripts/install-test/run.ps1 -Tag v0.2.1 -From v0.2.0
 ```
 
-That tests the release v0.2.0, a draft too if `gh` is signed in as an owner, and the
-upgrade to it from v0.1.0. Expect 10-20 minutes. Leave the sandbox's window alone while it
+That tests the release v0.2.1, a draft too if `gh` is signed in as an owner, and the
+upgrade to it from v0.2.0. Expect about 20 minutes; this has not been measured yet. Leave the sandbox's window alone while it
 works, and use the rest of the PC as usual.
 
 | Instead | What it tests |
@@ -57,7 +57,7 @@ and `evidence/`: the logs, the settings files, the registry values and the file 
 |---|---|
 | pass | as expected |
 | fail | not as expected; the report opens with these |
-| known | not as expected, in a way already found in the code and reported; not a failure |
+| known | not as expected, because the version tested is older than the fix, which the step names; not a failure |
 | note | recorded, not judged |
 | skip | not done, and why |
 
@@ -74,11 +74,12 @@ Exit codes: 0 passed, 1 a check failed, 2 the test could not begin, 3 it did not
 |---|---|
 | G | the installer file: hash, version, icon, signature |
 | W | whether the sandbox has the WebView2 runtime, and what the first install does about it |
-| A | a silent install (`/S`, winget's switch): files, shortcuts, uninstall entry, nothing elsewhere |
-| B | the first start, a second start, Stop ReviewGlass, a later start |
-| C | the Claude Code integration: connect, both collectors by hand, disconnect, keep or replace the user's own status line |
+| A | a silent install (`/S`, winget's switch): files, licences, shortcuts, uninstall entry, nothing elsewhere |
+| B | the first start, a second start, Stop ReviewGlass (no quit line in the log), a later start, a quit (its line) |
+| C | the Claude Code integration: connect, both collectors by hand, disconnect, connect again, an edit by hand between, and what the two copies of `settings.json` hold each time |
 | D | Start with Windows: on, a start as at sign-in, switched off in Windows, another copy |
-| F | a silent uninstall with ReviewGlass running and connected; an install within the hour and one after two hours |
+| U | the uninstaller's own window with ReviewGlass running: Cancel, which must change nothing, and later OK |
+| F | a silent uninstall with ReviewGlass running and connected, and what it leaves; an install within the hour and one after two hours; an old marker; "Delete the application data" |
 | M | an install by double click, every page left as offered |
 | E1-E3 | with `-From`: an upgrade over the running older version, silent, "Uninstall before installing", and "Do not uninstall" |
 
@@ -91,7 +92,10 @@ Exit codes: 0 passed, 1 a check failed, 2 the test could not begin, 3 it did not
 - **How it looks**: the tray icon, the windows, the installer's pictures. Use `-Close Never`.
 - **The glass itself** over a Claude window, and a real Claude Code session.
 - **An ordinary user's rights.** The sandbox's user is an administrator.
-- **The uninstaller's own window**, except in E2, and its "Delete the application data" box.
+- **The tick box "Delete the application data"** in the uninstaller's window. Its switch,
+  `/DELETEAPPDATA`, is tested instead.
+- **The licence files opening** from Settings > About: that needs Notepad, which the sandbox
+  may not have. The files themselves are checked.
 
 ## When the sandbox itself fails
 

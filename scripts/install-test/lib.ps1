@@ -11,12 +11,9 @@ $script:RG = @{
     Exe        = 'reviewglass.exe'
     Collectors = @('reviewglass-statusline.exe', 'reviewglass-hook.exe')
     Identifier = 'app.sunrisesoftware.reviewglass'
-    # Tauri takes the publisher from the identifier's second part; tauri.conf.json sets none.
-    Publisher  = 'sunrisesoftware'
     RunKey     = 'Software\Microsoft\Windows\CurrentVersion\Run'
     ApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
     UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\ReviewGlass'
-    InstallKey = 'Software\sunrisesoftware\ReviewGlass'
     WebView2Client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
     HookMatcher = 'Edit|Write|MultiEdit|NotebookEdit'
 }
@@ -96,17 +93,20 @@ function Split-CommandLine([string]$Command) {
 
 # ---- what a release should leave on the machine --------------------------------------
 
+# tauri.conf.json names the publisher from 0.2.1; before, Tauri took the identifier's
+# second part. The installer's own registry key goes by the same name.
+function Get-Publisher([string]$Version) { if ((Compare-AppVersion $Version '0.2.0') -gt 0) { 'Sunrise Software Oy' } else { 'sunrisesoftware' } }
+function Get-InstallKey([string]$Version) { "Software\$(Get-Publisher $Version)\ReviewGlass" }
+
+# The names about.rs opens and tauri.conf.json's bundle.resources gives the files.
+$script:LicenceFiles = @('LICENSE.txt', 'THIRD-PARTY-NOTICES.txt')
+
 # The install folder's files for a version. The licence files came after 0.2.0.
 function Test-InstalledFile([string[]]$Names, [string]$Version) {
     $must = @($RG.Exe) + $RG.Collectors + @('uninstall.exe')
+    if ((Compare-AppVersion $Version '0.2.0') -gt 0) { $must += $LicenceFiles }
     $missing = @($must | Where-Object { $Names -notcontains $_ })
-    $licences = @($Names | Where-Object { $_ -match '(^|\\)(LICENSE|THIRD-PARTY-NOTICES)[^\\]*$' })
-    if ((Compare-AppVersion $Version '0.2.0') -gt 0) {
-        foreach ($want in 'LICENSE', 'THIRD-PARTY-NOTICES') {
-            if (-not ($licences | Where-Object { [IO.Path]::GetFileName($_) -like "$want*" })) { $missing += $want }
-        }
-    }
-    $extra = @($Names | Where-Object { $must -notcontains $_ -and $licences -notcontains $_ })
+    $extra = @($Names | Where-Object { $must -notcontains $_ })
     @{
         Ok       = ($missing.Count -eq 0 -and $extra.Count -eq 0)
         Observed = "files: $((@($Names) | Sort-Object) -join ', '); missing: $(Join-OrNone $missing); not expected: $(Join-OrNone $extra)"
@@ -122,7 +122,7 @@ function Get-ExpectedUninstallEntry([string]$Version, [string]$InstallDir) {
     [ordered]@{
         DisplayName     = $RG.Product
         DisplayVersion  = $Version
-        Publisher       = $RG.Publisher
+        Publisher       = Get-Publisher $Version
         DisplayIcon     = "`"$InstallDir\$($RG.Exe)`""
         InstallLocation = "`"$InstallDir`""
         UninstallString = "`"$InstallDir\uninstall.exe`""
@@ -153,14 +153,11 @@ function Get-StartupApprovedData([bool]$Enabled, [datetime]$When = [datetime]::U
     , $b
 }
 
-# What is left in ~/.reviewglass after an uninstall: README's words ("only its logs and
-# the spool"), and the files the source leaves besides.
-function Get-ResidueVerdict([string[]]$Names) {
-    $readme = @('spool', 'stall.log', 'stall.log.1', 'panic.log', 'panic.log.old')
-    $fromSource = @('reconnect.json', 'autostart-restore.json', 'restarts.json', 'measurements')
-    $beyond = @($Names | Where-Object { $_ -and $readme -notcontains $_ })
-    $unknown = @($beyond | Where-Object { $fromSource -notcontains $_ })
-    @{ Ok = ($beyond.Count -eq 0); Beyond = $beyond; Unknown = $unknown }
+# What README's "Uninstalling" says stays in ~/.reviewglass: the logs, the spool, the
+# recordings and three small records. Gives back whatever it does not name.
+function Get-UnnamedResidue([string[]]$Names) {
+    $readme = @('spool', 'stall.log', 'stall.log.1', 'panic.log', 'panic.log.old', 'measurements', 'reconnect.json', 'autostart-restore.json', 'restarts.json')
+    @($Names | Where-Object { $_ -and $readme -notcontains $_ })
 }
 
 # ---- JSON with its order -------------------------------------------------------------
@@ -253,6 +250,11 @@ function Get-LastStart([string[]]$Lines) {
         }
     }
     $r
+}
+
+# Where each deliberate quit since line $Skip was asked from (tray.rs quit_app).
+function Get-QuitSource([string[]]$Lines, [int]$Skip = 0) {
+    foreach ($l in ($Lines | Select-Object -Skip $Skip)) { if ($l -match ' quit by=(\S+)\s*$') { $Matches[1] } }
 }
 
 # ---- the report ------------------------------------------------------------------------
@@ -428,12 +430,19 @@ function Test-SandboxConfig([string]$Xml) {
 
 # What to do with one window of the installer or the uninstaller. $Window: Title, Enabled
 # and Controls (Id, Class, Text, Visible, Enabled, Checked, Handle). $Choice: how to answer
-# the page an older version brings up, 'uninstall-first' or 'in-place'.
+# the page an older version brings up, 'uninstall-first' or 'in-place'; or 'cancel': no to
+# "ReviewGlass is running", and out by Cancel.
 function Get-WizardStep($Window, [string]$Choice) {
     $c = @($Window.Controls | Where-Object { $_.Visible })
     $text = (@($c | Where-Object { $_.Class -eq 'Static' -and $_.Text } | ForEach-Object { $_.Text }) -join ' / ')
     $step = @{ Act = 'wait'; Page = $text; Check = $null; Uncheck = $null; Button = $null }
     if (-not $Window.Enabled) { return $step }
+    if ($Choice -eq 'cancel' -and $text -match 'is running|has been aborted|was not completed') {
+        # After the no, NSIS leaves its page up with Cancel as the way out, or Close.
+        $out = @($c | Where-Object { $_.Class -eq 'Button' -and @(1, 2) -contains $_.Id -and $_.Enabled } | Sort-Object Id -Descending)
+        if ($out.Count) { $step.Act = 'press'; $step.Button = $out[0] }
+        return $step
+    }
     if ($text -match 'Unable to uninstall|Failed to|Insufficient permissions|Error opening file|has been aborted|was not completed') {
         $step.Act = 'error'; return $step
     }
