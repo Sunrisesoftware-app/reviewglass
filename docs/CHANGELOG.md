@@ -20,8 +20,9 @@ read all the Rust changes, and its findings were fixed.
 
 **How to read "checked" below:** the entries were written before the release build was
 run. What they call measured is unit tests, benches and pages rendered in headless Edge.
-Nothing in them has been observed on a running release build. That comes in the last
-section of this block.
+What was then observed on the running release build, and what was not, is in the last
+section of this block ("the checks"); where an entry says "not verified", read that
+section for whether it since was.
 
 **Decisions** (Atlas model; `docs/adr/` is rendered from it):
 
@@ -339,11 +340,70 @@ dark ground.
 **The gates on the merged tree** (`cargo fmt`, clippy `-D warnings`, `cargo test`,
 `pnpm check`):
 
-GATES: TO BE FILLED
+All pass on the final tree (`db8c631` plus the version and the docs), run once after the
+last merge:
+- `cargo fmt --check`: clean.
+- clippy `--all-targets -D warnings`: clean.
+- `cargo test`: 266 passed (252 library, 4 hook, 10 statusline), 7 ignored.
+- `pnpm check`: 203 files, 0 errors, 0 warnings.
+- `pnpm tauri build`: `reviewglass.exe` and `ReviewGlass_0.2.0_x64-setup.exe` (2 477 837
+  bytes). The exe's and the installer's embedded icon, extracted, is the small mark.
+
+The gates also ran on the merged tree after each group of merges; one run failed (the
+`is_still` seam, in LESSONS) and was fixed before the next merge.
 
 ### Live checks on the release build (26.12.2026)
 
-TO BE FILLED BY THE ORCHESTRATOR
+The 0.2.0 build of the session's branch, launched through `Start-Process` from a plain
+PowerShell (so it saw the real registry and AppData), with WebView2's remote debugging
+on; read over CDP, `GetWindowRect`, the registry and `stall.log`. The owner was away, on
+his leave of the evening before. Windows was in its light theme at 100 % scaling, one
+monitor. The owner's own state (glass off, Follow, drawer tab) was put back afterwards.
+
+**Observed working:**
+- **Start:** `start build=0.2.0`, `webview watching=4 of=4`; the dock alone at its corner,
+  470x44; glass, halo and finder hidden; `config: loaded` with the owner's existing file;
+  `panic.log` did not grow in the whole run.
+- **The look, in the real webview** (CDP page captures, light theme): the dock strip, the
+  drawer's Diff tab, Settings and the glass's bar render as the harness shows them; the
+  bar is one row at the owner's glass width (1536 px).
+- **Live diff:** a file written by this Desktop session appeared in the Diff tab under
+  "Agents' own files" with all 32 lines as the latest edit.
+- **Settings > Claude Code:** "Connected" on the owner's existing connection; nothing in
+  `settings.json` was touched.
+- **Start with Windows, against the real registry:** off at first (no value); the toggle
+  wrote `"<exe>" --autostart` to `HKCU\...\Run` and the section said "On. Windows starts
+  this ReviewGlass, <path>"; off removed the value. Left off.
+- **Glass:** Follow showed the screen at 200 % (canvas 1530x647, mean brightness 227);
+  Still held the picture; switched off and Still pressed again on the dock, the same
+  picture came back (the same hash).
+- **A dead page comes back** (adr.rg.042): one of the app's render processes ended by
+  hand; `stall.log`: `webview page=glass kind=1 reason=3 ... -> reloading`; the glass page
+  returned with the same still, the same zoom, and the drawer still open.
+- **A lost browser process restarts the app:** the app's WebView2 browser process ended
+  by hand after about two minutes; `restarting ReviewGlass (1 of 3)`, one new process two
+  seconds later, the dock in its corner, the glass hidden; `restarts.json` recorded it
+  (removed after the test).
+- **Single instance:** a second launch with `--autostart` left one process.
+- **Quit:** `app_quit` ended the process at once; no panic line.
+- **Idle cost, glass hidden, drawer closed:** 13.5 ms of CPU a second over 30 s across
+  the app and its web processes (with the debugging port on); the core's working set
+  35 MB. Most of it is the scan of every folder under `~/.claude/projects` (in `next`).
+
+**Not observed, and why:**
+- The tray icon, taskbar button and Start Menu as pixels (no capture path from here; the
+  embedded icons were extracted from the exe instead).
+- A sign-out and sign-in with Start with Windows on (it would have ended this session).
+- The "another copy" and "switched off in Windows" states of Start with Windows (a write
+  from the agent's shell goes to a private copy of the registry).
+- A pane lock by a click, a popped-out session in front (adr.rg.033's amendment), the
+  arrow keys, Alt+F4, and the menus' new wording: they need the mouse and keyboard on
+  the Claude app.
+- A monitor unplugged, a resolution or scaling change (adr.rg.041): one fixed monitor.
+- The dark theme in the real webview (Windows was light; the harness covers dark).
+- The installer run: P7 step 5, on a clean Windows.
+- `claude -p` and a terminal `claude` session (no CLI session was started tonight), so
+  the collector's prune of the five old spool records has not been seen either.
 
 ## Between sessions, 23.12.2026, SvelteKit 3 and Tauri 2.13: the ten open advisories
 
