@@ -14,6 +14,11 @@
 ;   uninstall an older version first without /UPDATE, so a connected ReviewGlass
 ;   leaves a marker, and the new installer's --restore-integration puts the connection
 ;   back within the hour.
+; - before that call, the template's own "ReviewGlass is running" question. The template
+;   asks it right after this hook, and Cancel there ends the uninstall with the app still
+;   installed: asked only there, it had already been disconnected. Asked first, Cancel
+;   changes nothing, and the template's own check then finds nothing running. Nothing
+;   after that check can end the uninstall.
 ; - Start with Windows: this template deletes the Run value named ${PRODUCTNAME} itself on
 ;   an uninstall (not with /UPDATE). --remove-integration runs before that and leaves a
 ;   marker, and --restore-integration puts the value back within the hour, so an upgrade
@@ -32,6 +37,7 @@
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-integration'
     ${EndIf}
   ${EndIf}
