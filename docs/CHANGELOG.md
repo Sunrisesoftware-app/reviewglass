@@ -215,13 +215,35 @@ All pass on the final tree, run once after the last change:
 - The install test's `-SelfTest`: 143 passed, 0 failed, in PowerShell 7.7.1 and in Windows
   PowerShell 5.1. It tests the test against a pretend machine, not ReviewGlass.
 
-**Not observed:** the exit lines and About's licence links on a running build; anything of
-the installer, the upgrade or the uninstaller on a machine; the Desktop icon after the
-refresh.
+**Observed after landing,** on the shortcut's exe rebuilt from main `c6ab988` and started
+once (the dock strip only, about ten seconds, the owner's own copy not running at the time):
+`start build=0.2.1 c6ab988`, `webview watching=4 of=4`, the config loaded, the integration
+state answering with its new fields, and on quitting from the dock page the line
+`quit by=dock-button`. No panic line.
+
+**Not observed:** the other exit lines and About's licence links on a running build;
+anything of the installer, the upgrade or the uninstaller on a machine; the Desktop icon
+after the refresh.
 
 ### Landing (26.12.2026)
 
-LANDING: TO BE FILLED BY THE ORCHESTRATOR
+- **main** is `c6ab988`: the day's branch fast-forwarded onto it, not rebased or squashed.
+  CI on windows-latest passed on the same commit first (PR #44), the notices check
+  included.
+- **Atlas:** `adr.rg.041`, `042` and `044` accepted (#817), `adr.rg.038` amended and
+  `adr.rg.042` corrected (#820, worker `1769957a`), `docs/adr/` rendered from the model; the
+  spec is artifact `REVIEWGLASS-SPEC` version 8 (v0.7, 105 104 bytes, the repository
+  copy's size); the status is put.
+- **v0.2.1:** the tag on `c6ab988` ran the release workflow and made a DRAFT release:
+  `ReviewGlass_0.2.1_x64-setup.exe` (2 514 871 bytes, SHA-256 `efc34e18...9af5`, checked
+  by download; listed with 7-Zip it carries `reviewglass.exe`, both collectors,
+  `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`), `SHA256SUMS.txt`,
+  `winget-manifests-0.2.1.zip`. Not published; the installer has not been run. The v0.1.0
+  and v0.2.0 drafts are still there, unpublished; the install test uses them as the
+  versions to upgrade from.
+- **The shortcut's exe** is rebuilt from main `c6ab988` (0.2.1). The owner had quit his
+  running copy himself that morning, so nothing was stopped for the build. It was started
+  once for the check above and quit again; it is left not running, as he left it.
 
 ## Session 14, 25-26.12.2026, the night in short
 
