@@ -38,6 +38,7 @@ mod imp {
         // wParam is TRUE when the session really ends (FALSE: the shutdown was
         // cancelled, and nothing has been done that needs undoing).
         if msg == WM_ENDSESSION && wparam.0 != 0 {
+            crate::stall::note("quit", "by=windows-session-end");
             crate::begin_shutdown();
             std::process::exit(0);
         }

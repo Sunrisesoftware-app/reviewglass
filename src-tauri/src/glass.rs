@@ -880,7 +880,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             let _ = app.emit_to(GLASS_LABEL, CENTRE_EVENT, ());
         }
         M_PANEL => crate::dock::open_drawer(app),
-        M_QUIT => crate::tray::quit_app(app),
+        M_QUIT => crate::tray::quit_app(app, "right-click-menu"),
         _ => {}
     }
 }
@@ -1049,8 +1049,8 @@ pub fn glass_hide(app: AppHandle) {
 
 /// Quit ReviewGlass entirely. Distinct from hiding: the hotkey does not bring it back.
 #[tauri::command]
-pub fn app_quit(app: AppHandle) {
-    crate::tray::quit_app(&app);
+pub fn app_quit(app: AppHandle, window: tauri::WebviewWindow) {
+    crate::tray::quit_app(&app, &format!("{}-button", window.label()));
 }
 
 /// "Lock here" and its unlock (adr.rg.030). Locking stores the place and the size the

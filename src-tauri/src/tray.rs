@@ -69,7 +69,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 show_glass_window(app);
                 crate::glass::set_lens_inner(app, &engine, on);
             }
-            ID_QUIT => quit_app(app),
+            ID_QUIT => quit_app(app, "tray-menu"),
             _ => {}
         })
         // A left click opens the drawer: it is the part with something to read.
@@ -106,7 +106,13 @@ pub fn show_dock_window(app: &AppHandle) {
     }
 }
 
-pub fn quit_app(app: &AppHandle) {
+/// Every deliberate exit leaves a line in the stall log, saying where it was asked from.
+/// An end with no such line was not ReviewGlass's own doing: it was stopped from outside
+/// (Stop ReviewGlass, Task Manager) or it died. On 26.12.2026 an end of the app in the
+/// owner's use could not be told from a click on a quit button, because neither left a
+/// trace.
+pub fn quit_app(app: &AppHandle, by: &str) {
+    crate::stall::note("quit", format!("by={by}"));
     crate::begin_shutdown();
     app.state::<Engine>().stop();
     app.exit(0);
