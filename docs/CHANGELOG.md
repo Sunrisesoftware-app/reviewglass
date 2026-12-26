@@ -4,6 +4,222 @@ Newest first. One entry per session; a session that ships several distinct thing
 sub-entries. What changed and *why*, with what was measured, so a later reader can tell
 a decision from a habit.
 
+## Session 15, 26.12.2026, the day in short
+
+**The owner's word** (the morning after session 14's night): GitHub and the mark look good.
+The app was running in the owner's own use, and see-through worked: a document under the
+glass was closed through it. The Desktop shortcut still showed the old icon. The owner
+accepted the three proposed decisions and asked for:
+- the licence files in the package;
+- the Desktop icon refreshed;
+- an open item about ReviewGlass in the Sunrise Software site's backlog;
+- how an install test in Windows Sandbox would go. Later a v0.2.1 draft release was
+  approved for that test.
+
+**What came of it:** 0.2.1. The licences ship, the install test exists, and writing that
+test from the code found promises to the user that the code did not keep. They are fixed.
+
+**How to read "checked" below:** unit tests, the page harness and the install test's own
+self-test. **Nothing in 0.2.1 has been seen on a running or an installed build**, and the
+install test has never run in a real sandbox.
+
+**The Desktop icon:** the exe has carried the mark since 0.2.0; the old one came from
+Windows' icon cache. A refresh was asked of Windows (`ie4uinit.exe -show`). The owner has
+not said whether it helped.
+
+| Id | Decision | State |
+|---|---|---|
+| `adr.rg.041` | Windows stay where the user left them when the screens change | accepted 26.12.2026 |
+| `adr.rg.042` | ReviewGlass recovers by itself | accepted 26.12.2026; its text corrected |
+| `adr.rg.044` | One look for every window | accepted 26.12.2026 |
+| `adr.rg.038` | Amended: two copies of the settings, keys in their order, the uninstaller's order | accepted |
+
+## Session 15, 26.12.2026, version 0.2.1
+
+**Why:** the fixes below change what an install, an upgrade and an uninstall do, and the
+install test needs a release that has them. v0.1.0 and v0.2.0 are drafts; neither was
+published.
+
+**What** (`383b6e2`): `package.json`, `tauri.conf.json`, `Cargo.toml` and `Cargo.lock` say
+0.2.1.
+
+## Session 15, 26.12.2026, every deliberate exit leaves a line
+
+**Why:** at about 09:49:43 the app ended in the owner's use, while two engineer agents were
+writing the licence and install-test work. It left no panic line, no Windows crash or hang
+report and no line in the stall log. Had it crashed, or had one of the agents stopped it?
+- The install-test engineer's commands and file times showed nothing of theirs running
+  between 09:47:28 and 09:50:33. The script with the stop step did not exist until 09:50:37.
+- The web views' profile said `exit_type=Normal`, and the config had been saved at 09:49:39.
+- Windows' own record of started programs showed no launch of Stop ReviewGlass.
+
+**The owner then confirmed it: they had closed it themselves.** Nothing was wrong with the
+app. What was wrong is that a click on quit and a forced stop could not be told apart,
+because neither left a trace.
+
+**What:**
+- Quitting writes `quit by=` and where it was asked from: `dock-button`, `glass-button`,
+  `tray-menu` or `right-click-menu` (`58230c5`).
+- Windows ending the session writes `by=windows-session-end`. An installer or uninstaller
+  that closes the app through Windows' Restart Manager sends the same message with a flag,
+  and is named as `by=restart-manager` (`d3176a1`).
+- An end without such a line was not asked for in the app: it was stopped from outside
+  (Stop ReviewGlass, Task Manager) or it died.
+
+**Checked:** `cargo check`. The Restart Manager's case was found by reading.
+
+**Not verified:** no such line has been seen from a running build.
+
+**Left, found while this was written:** the install test reads a quit line only when
+nothing follows its first word (`Get-QuitSource` in `lib.ps1`), and the `restart-manager`
+line goes on in brackets. Its step F.quit, which records and does not judge, would report
+"none" for it, and its expected text still names only `windows-session-end`.
+
+## Session 15, 26.12.2026, Connect, Disconnect and the uninstaller keep their promises
+
+**Why:** the install test's expectations were read from the code and set beside the README
+and `adr.rg.038`. In several places the code did something else.
+
+| Before | Now | Commit |
+|---|---|---|
+| Disconnect, and so the uninstaller, wrote the connected file over `settings.json.bak-reviewglass`, the user's settings from before Connect | only a Connect that starts a new connection writes it; any other change keeps the file it found in `settings.json.bak-reviewglass-last` | `05f04e2` |
+| Disconnect moved the user's last settings key into the place of the one it took out | every key keeps its order | `db58ec0` |
+| Cancel at the uninstaller's "ReviewGlass is running" left the app installed but already disconnected, its startup entry gone | the question comes first; Cancel changes nothing | `f08cdda` |
+| Settings > Apps would have said `sunrisesoftware`, winget's manifest Sunrise Software Oy; winget matches an installed package by name and publisher | Sunrise Software Oy in both, read from `tauri.conf.json` | `4fc7089` |
+| The README said that an uninstall leaves only logs and the spool, and that all but the web views' data is under `~/.reviewglass` | it names everything that stays, and how to remove it | `095dfed` |
+| A reconnect marker no install came for stayed for good | an uninstall while disconnected removes one older than an hour | `095dfed` |
+
+- **A copy an older version already overwrote** is recognised by ReviewGlass's entries in
+  it, and replaced at the next new connection. Settings names both copies, and says when
+  Connect replaces an earlier one.
+- **An upgrade that uninstalls first** leaves the copy from before Connect alone.
+- **One flaky test is gone** (`f419eb5`): `hashing_a_megabyte_crop_is_cheap` asserted wall
+  time and failed in 5 of 18 runs on a loaded machine. It now proves, without a clock, that
+  every byte of a crop changes the hash; the timing is an ignored measurement.
+
+**Checked:** unit tests on settings files with ReviewGlass's entries first, between and
+last, and on the sequences of connecting, disconnecting, upgrading and editing by hand.
+
+**Not verified:** the uninstaller's order and the publisher on an installed copy.
+
+**Seen and left:**
+- The uninstaller's disconnect stops before it disconnects if `reconnect.json` cannot be
+  written.
+- Disconnect also drops hook groups and an empty `hooks` object that were the user's own
+  and already empty.
+- `a_frames_lateness_is_read_on_the_performance_counters_clock` asserts under 50 ms of wall
+  time and could fail on a loaded machine.
+- An upgrade from 0.1.0 or 0.2.0 leaves the old publisher's registry key,
+  `HKCU\Software\sunrisesoftware\ReviewGlass`.
+
+## Session 15, 26.12.2026, the install test
+
+**Why:** P7's last step, install, upgrade and uninstall on a clean Windows, had been open
+since 23.11.2026 for want of a machine. Windows Sandbox is one, thrown away after each run.
+
+**What** (`b9ab698`, `9959c3a`, `scripts/install-test/`): one command,
+`pwsh scripts/install-test/run.ps1 -Tag v0.2.1 -From v0.2.0`. It fetches the releases,
+drafts too, checks them against `SHA256SUMS.txt`, starts the sandbox and writes a report,
+step by step. It covers:
+- the installer file and the WebView2 runtime;
+- a silent install and one by double click;
+- the first start, a second start, Stop ReviewGlass and a quit;
+- Connect and Disconnect, and what each copy of the settings holds;
+- Start with Windows;
+- the uninstaller, answered with Cancel and with OK, and silent, and what it leaves;
+- the upgrade from an older version, three ways.
+
+A difference that a newer version has fixed is shown as known, by name. The README says
+that a release is run through it before it is published (`602be35`).
+
+**It cannot act on a real machine** (`6becaf2`). As first written, the only guard was a check
+of the user's name at the top of one script, and the mode that loads the script for testing
+passed it by. Loaded on a developer's PC, its stop step would have opened the real Start
+Menu's Stop ReviewGlass, and its reset step would have deleted `~/.claude` and
+`~/.reviewglass`. That did not happen. Every function that stops, starts, installs, deletes
+or writes now begins with one check: the sandbox's own Windows user, or files whose
+resolved paths are under the self-test's temp folder. The self-test calls each on bait and
+sees it refuse.
+
+**Measured:** the self-test, 143 of 143 checks in PowerShell 7.7.1 and Windows PowerShell
+5.1, every scenario against pretend machines, 20 of them. It was 92 checks at first and 114
+with the guard.
+
+**Not verified: it has never run in a real sandbox.** Windows Sandbox is not enabled on the
+owner's PC; that takes administrator rights and a restart, and is the owner's step. Every
+expectation marked "from source" was read from the code, so the first run will also show
+which of them are wrong.
+
+**Expected to fail there, for the image's reason:** by user reports
+(MicrosoftEdge/WebView2Feedback#5697, open), the current sandbox image holds the WebView2
+runtime's files but does not register it, and Microsoft's own installer for it fails. The
+first silent install will then probably fail. The test records that, registers the runtime
+and goes on; how ReviewGlass's installer handles a missing runtime is then not proven.
+
+## Session 15, 26.12.2026, the licences ship with the app
+
+**Why:** the installer distributes compiled crates and bundled JavaScript whose licences
+ask for their notices to travel with them. There was no such file.
+
+**What:**
+- **`THIRD-PARTY-NOTICES.txt`** (`b76f28b`), made by `scripts/notices.mjs` from what ships:
+  `cargo tree` for the three binaries, and Vite's own list of the modules it bundled. It
+  names 272 crates (202 of them linked, the rest run while compiling) and 10 JavaScript
+  packages, and also the Rust standard library, Microsoft's WebView2 loader, NSIS and
+  Tauri's plug-in for it.
+- **A licence off the accepted list stops the generation**, a GPL included. The list is
+  MIT, Apache-2.0, BSD-3-Clause, Unicode-3.0, Zlib and MPL-2.0 (five crates, used as
+  published).
+- **It cannot go stale unseen.** `pnpm check` compares it with the lockfiles in under half
+  a second. CI and the release workflow also build the pages and compare the bundle.
+- **Both files are in the package** (`21c90d0`): `LICENSE.txt` and
+  `THIRD-PARTY-NOTICES.txt` beside `reviewglass.exe`. Settings > About opens each; a copy
+  without them says so. The installer shows no licence page: Apache-2.0 asks for no
+  acceptance.
+
+**What it costs:** a dependency change needs `pnpm notices` run and its file committed, a
+Dependabot bump included. That needs `cargo-about`, which is not installed on the owner's
+machine. The checks need only cargo.
+
+**Checked:** unit tests that the bundle names the files the app opens, and that the page
+cannot send a path; the harness for the About lines.
+
+**Not verified:** the links on a running build, the files in an installed copy.
+
+## Session 15, 26.12.2026, three decisions accepted, two texts amended
+
+- **Accepted by the owner:** `adr.rg.041`, `042` and `044` (`4f87376`, `4a5fb2c`; Atlas #817,
+  worker `1cbf3a6b`).
+- **Amended:** `adr.rg.038`, with the rule for the two copies of the settings and the
+  uninstaller's order. **Corrected:** `adr.rg.042`, which still said that the app does not
+  restart itself when under two minutes old; the code has had the budget of three restarts
+  in 30 minutes since `db8c631` (`d6eec66`; Atlas #820, worker `1769957a`).
+- **The spec** was republished in Atlas as `REVIEWGLASS-SPEC` version 7 (98 465 bytes) after
+  the acceptance. The text of v0.7 is later than that.
+
+## Session 15, 26.12.2026, an open item for the Sunrise Software site
+
+One item at the top of the site's own list (its PR #57, `1bde693`, documentation only). The
+page's mockup and share picture show the old look. The site's facts about ReviewGlass were
+last checked against main `7136169` (23.11.2026). Four things are to be decided there with
+the owner: the mockup drawn again, where the mark goes, the product's state and wording,
+and a download button once a release is published and signed.
+
+## Session 15, 26.12.2026, the checks
+
+**The gates on the merged tree** (`cargo fmt`, clippy `-D warnings`, `cargo test`,
+`pnpm check`, `pnpm notices:check`):
+
+GATES: TO BE FILLED
+
+**Not observed:** the exit lines and About's licence links on a running build; anything of
+the installer, the upgrade or the uninstaller on a machine; the Desktop icon after the
+refresh.
+
+### Landing (26.12.2026)
+
+LANDING: TO BE FILLED BY THE ORCHESTRATOR
+
 ## Session 14, 25-26.12.2026, the night in short
 
 **The owner's brief** (evening of 25.12.2026): take ReviewGlass to a level where it can go

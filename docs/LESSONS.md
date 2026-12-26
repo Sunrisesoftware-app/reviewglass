@@ -5,6 +5,55 @@ lesson that becomes a rule moves into `CLAUDE.md`; a lesson that becomes a decis
 becomes an ADR (`docs/adr/`, rendered from the Atlas model). This file keeps the ones
 that are neither yet, and the story behind the ones that are.
 
+## A promise in the README is a test (2026-12-26)
+
+"Run the installer on a clean Windows" had stood open since 23.11.2026, waiting for a
+machine. When the test was at last written, its expectations were read from the code and
+set beside the words users had been given, and the reading alone found what the waiting had
+not. Disconnect wrote the connected file over the backup of the user's own settings. It
+changed the order of their keys. Cancelling an uninstall left the app installed and already
+disconnected. Two sentences in the README about what lies where, and what an uninstall
+leaves, were not true. Nothing had been run yet.
+
+Lesson: every sentence that promises the user something is an expectation to check
+against the code when it is written, and again when the code changes. A step that waits for
+a machine can have its test written today, and the writing alone finds things.
+
+## A test kit for a clean machine must be unable to act on a real one (2026-12-26)
+
+The install test stops ReviewGlass, uninstalls it and clears `~/.claude` and
+`~/.reviewglass`. In the sandbox that is its work. Its one guard was a check of the Windows
+user's name at the top of the script, and the mode written for testing the script,
+load-only, passed that check by. A function called after such a load would have opened the
+real Start Menu's Stop ReviewGlass entry or deleted the developer's real profile. Nothing
+did. It came to light because the owner's app had just ended by itself, as it seemed, and
+the kit was one of the suspects (the next entry).
+
+Lesson: the guard belongs in every function that stops, starts, deletes or writes, not at
+the door. It checks the real account and the resolved path, links included. And the
+self-test proves the refusal: it calls each function on bait and sees it say no.
+
+## An exit that leaves no line cannot be told from a kill (2026-12-26)
+
+The app ended one morning while agents were at work on the same machine. There was no
+panic line, no Windows crash report, nothing in the stall log. Half an hour went into file
+times, command histories, the web views' profile and Windows' own records, to learn whether
+it had crashed or been stopped by a script. The owner had closed it with a click. The app
+knew that and had not written it down.
+
+Lesson: every deliberate end writes a line that says where it was asked from. Then silence
+means something: the app was stopped from outside, or it died.
+
+## A decision's text is checked against the code, not the plan (2026-12-26)
+
+`adr.rg.042` was written while the recovery was being built, and said that the app does not
+restart itself when it is under two minutes old. The review replaced that rule with a budget
+of three restarts in 30 minutes. The decision was rendered into the repository afterwards
+with the old sentence in it, and the owner accepted it so. It was corrected the same
+morning, from the code. Lesson: a decision written before its last fix has landed is a
+draft. Before it is published at the session's end, each statement in it is read against
+the code.
+
 ## "Which half of the screen" needs an answer for the exact middle (2026-12-26)
 
 The dock snaps to the corner its centre is nearest to. That night its sizes had just

@@ -28,8 +28,10 @@ modules, connections and decisions; the spec is its prose.
   on the glass and on the halo.
 - **`explain-service` contains no provider-specific code.** A provider name outside
   `src-tauri/src/explain/backend` is a boundary violation.
-- **Collectors always exit 0 and always print a line.** They are native binaries
-  (adr.rg.010), never shell scripts. Configured Windows paths use forward slashes.
+- **Collectors always exit 0.** The status line collector always prints a line, or the
+  user's status line goes blank; the hook collector prints nothing, and always leaves an
+  event in the spool instead. They are native binaries (adr.rg.010), never shell scripts.
+  Configured Windows paths use forward slashes.
 - **Nothing shared lives under AppData.** The Claude desktop app is packaged, and
   Windows virtualises AppData for every child it runs — including the Desktop Code
   tab's sessions, their hooks and the build agent's shell. The spool is
@@ -52,6 +54,13 @@ modules, connections and decisions; the spec is its prose.
   transparency, click-through) still need the release build.
 - The icons come from the SVGs in `docs/media/logo/`: edit those and run
   `python docs/media/logo/make-icons.py`, never the files in `src-tauri/icons`.
+- After any dependency change, a Dependabot bump included, run `pnpm notices` and commit
+  `THIRD-PARTY-NOTICES.txt` with it. It needs cargo-about, once
+  (`cargo install cargo-about --locked --features cli`). `pnpm check` and
+  `pnpm notices:check` say when it is due and need only cargo.
+- A release is run through the install test before the owner publishes it:
+  `pwsh scripts/install-test/run.ps1 -Tag v<version> -From v<older>`. It needs Windows
+  Sandbox enabled. `-SelfTest` tests the test itself, anywhere.
 - Run the gates on the merged tree after every merge, not only on the branches. Each
   parallel agent gets its own worktree and its own scratch folder.
 - Build the release and run it: `pnpm tauri build`, then launch
@@ -81,7 +90,7 @@ modules, connections and decisions; the spec is its prose.
 4. **`docs/adr/`** — the decisions, rendered from the Atlas model; `README.md` there is
    the index.
 5. **`docs/LESSONS.md`** — the pitfalls, with the story behind the rules above.
-6. **`docs/REVIEWGLASS-SPEC.md`** — the product and architecture specification (v0.6,
+6. **`docs/REVIEWGLASS-SPEC.md`** — the product and architecture specification (v0.7,
    26.12.2026; 3 the product decisions D1-D11, 5.6 the line for other applications, 6.3
    the module contracts, 7 the roadmap in the owner's order, 8.2 how updates arrive). `docs/NAME-CLEARANCE.md` holds the name research.
 7. Atlas (optional but useful): system `reviewglass` — `atlas_get_workspace` for status
@@ -128,12 +137,17 @@ collector replaced it in `settings.json` on 11.9.2026.
   visible step in Settings > Claude Code with an undo; the installer places files only,
   the uninstaller runs `reviewglass.exe --remove-integration`). Steps 1-4 are built; step
   5 is open: install, upgrade and uninstall on a clean Windows 11, then the owner
-  publishes the draft.
+  publishes the draft. Its test is written (`scripts/install-test/`) and has never run in a
+  real sandbox: enabling Windows Sandbox is the owner's step.
 - **Session 14 (25-26.12.2026), v0.2.0, an overnight session towards daily use**: the mark
   (adr.rg.043), Start with Windows (adr.rg.039), the housekeeping list (adr.rg.040; 003 and
   033 amended), an audit for hangs, recovery and changing screens (adr.rg.041, 042),
   one look for every window (adr.rg.044). The owner accepted all three on 26.12.2026 with
   the build in use; what was seen on the release build is in the CHANGELOG's live checks.
+- **Session 15 (26.12.2026), v0.2.1**: the licences ship with the app, the install test, and
+  what writing it from the code found: the settings backup, the key order, the uninstaller's
+  order, one publisher (adr.rg.038 amended). Every deliberate exit leaves a line in the
+  stall log. None of it is observed on a running or installed build yet; spec v0.7.
 
 ## Layout
 
@@ -162,7 +176,7 @@ collector replaced it in `settings.json` on 11.9.2026.
 | `src-tauri/src/revive.rs` | recovery (adr.rg.042): a dead page loaded again, a lost browser process restarts the app within a budget (`~/.reviewglass/restarts.json`) |
 | `src-tauri/src/display.rs` | the screens changed (adr.rg.041): the dock to its corner, the glass and the diff window only if out of reach; logical and physical pixels |
 | `src-tauri/src/session_end.rs` | Windows ending the session (shutdown, restart, sign-out) ends the process before tao destroys its loop |
-| `src-tauri/src/stall.rs` | the stall log, `~/.reviewglass/stall.log`: a line per slow stage of the glass's picture, a summary a minute; also what recovery, the capture and the screens did |
+| `src-tauri/src/stall.rs` | the stall log, `~/.reviewglass/stall.log`: a line per slow stage of the glass's picture, a summary a minute; also what recovery, the capture and the screens did, and `quit by=` for every deliberate exit |
 | `src-tauri/src/probe.rs` | the structure recorder (adr.rg.032): other applications' structure at a click, to `~/.reviewglass/measurements` |
 | `src-tauri/src/diff/worktree.rs` | a session's project's uncommitted changes, for a chosen session with no recent edit (adr.rg.031) |
 | `src-tauri/src/bin/statusline.rs` | `rg.statusline-collector` |
@@ -172,6 +186,9 @@ collector replaced it in `settings.json` on 11.9.2026.
 | `scripts/ui-harness/` | renders and audits every window's states without the app; its README lists the flags |
 | `docs/media/logo/` | the mark's SVGs and `make-icons.py` |
 | `scripts/check-version.mjs`, `winget-manifest.mjs` | one version in every manifest; winget's files for a release |
+| `scripts/notices.mjs`, `scripts/notices/` | makes and checks `THIRD-PARTY-NOTICES.txt`; `about.toml` there is the list of licences that may ship |
+| `THIRD-PARTY-NOTICES.txt` | whose code ships, with the licence texts; generated, never edited; installed beside the app with `LICENSE.txt` |
+| `scripts/install-test/` | install, upgrade and uninstall in Windows Sandbox; its README has the rule that nothing in it acts on a real machine |
 | `scripts/adr-from-model.mjs` | renders `docs/adr/` from the Atlas model |
 
 ## Lessons that became rules
@@ -231,5 +248,15 @@ Full stories in `docs/LESSONS.md`. The short forms:
 - **A rule about halves needs an answer for the exact middle** (26.12.2026). A drawer cut to
   the screen is centred on it, and the dock would have changed corners. Nothing said means
   nothing changed: the corner it had stands.
+- **An exit that leaves no line cannot be told from a kill** (26.12.2026). The owner's own
+  click on quit cost half an hour of forensics. Every deliberate end writes where it was
+  asked from; silence then means stopped from outside, or dead.
+- **A test kit for a clean machine must be unable to act on a real one** (26.12.2026). One
+  check at the top was passed by in the mode written for testing. The guard is in every
+  function that stops, starts, deletes or writes, and the self-test proves the refusal.
+- **A promise in the README is a test** (26.12.2026). Reading the code against the words
+  users were given found a lost backup and an uninstall that could not be cancelled.
+- **A decision's text is checked against the code, not the plan** (26.12.2026). adr.rg.042
+  was accepted with a rule the code had already replaced.
 - **A control the user can see beats a rule the app infers** (30.9.2026). The drag-placed
   rule (adr.rg.029) still let the glass jump; Lock here (adr.rg.030) did not.

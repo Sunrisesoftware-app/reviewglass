@@ -1,20 +1,37 @@
 # ReviewGlass — Product & Architecture Specification
 
-**Version:** 0.6
+**Version:** 0.7
 **Date:** 2026-12-26
 **Owner:** Petri Korhonen / Sunrise Software Oy
 **Status:** In use by the author. P0-P2, P4 (with P4b and P4c) and P6 done, P3 built;
 the glass locks to a Claude Code pane, gives it up when another window comes to the
 front, and has the diff window glued to its side. P9 (the glass in other applications)
 has its privacy line and its recorder; its lock waits on another means (7). P7 is built up
-to its last step, the installer's run on a clean Windows. The app is 0.2.0; what the
-session of 2026-12-26 built is not yet observed by the owner. P6 with a real backend, P5
-and P8 wait.
+to its last step, the installer's run on a clean Windows; the test for it is written and
+has not run in a real sandbox. The app is 0.2.1. The owner has used 0.2.0; what 0.2.1 adds
+is not yet observed on a running or an installed build. P6 with a real backend, P5 and P8
+wait.
 **Model:** Atlas system `reviewglass` (modules `rg.*`, decisions `adr.rg.001`-`044`).
 **Repository:** github.com/Sunrisesoftware-app/reviewglass, public since 2026-09-17 by
 the owner's decision. The name is kept (`adr.rg.008`, accepted 2026-11-13).
 The repo carries a copy of this document at `docs/REVIEWGLASS-SPEC.md`; this artifact is
 the source of truth.
+
+### What changed from v0.6
+
+One working day (2026-12-26), version 0.2.1. No new decision; `adr.rg.038` amended and the
+text of `adr.rg.042` corrected to what the code does. Checked by unit tests and the install
+test's own self-test, not on a running or an installed build.
+
+1. **The install test exists** (8.5): install, upgrade and uninstall in Windows Sandbox, in
+   one command, before a release is published. It has not run in a real sandbox yet.
+2. **Connect, Disconnect and the uninstaller keep what they promise** (6.3,
+   `installer-integration`). Writing that test from the code found that Disconnect wrote
+   over the user's settings from before Connect, that their keys changed order, and that a
+   cancelled uninstall had already disconnected.
+3. **The licences are in the package** (8.1), generated from what ships and checked in CI.
+4. **Every deliberate exit leaves a line** in the stall log (6.3, `capture-engine`).
+5. **Signing has a second researched option** (8.3). Nothing is decided.
 
 ### What changed from v0.5
 
@@ -251,6 +268,8 @@ The architecture decisions are `adr.rg.001`-`044`, rendered in the repository un
 
 - `LICENSE` at repository root, verbatim Apache-2.0 text.
 - Optional `NOTICE` file; add one only if third-party attribution actually requires it.
+  The components' own licences do ask for their notices to travel with the binaries:
+  `THIRD-PARTY-NOTICES.txt` carries them (8.1).
 - Per-file license headers are recommended by the license but not required. Decide once
   and apply consistently rather than per-file.
 - Tauri and the core Rust crates are MIT or MIT/Apache-2.0 dual, so there is no
@@ -784,6 +803,11 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
     probe unanswered for 10 s is a hang: a line when it starts, one a minute while it
     lasts and one when it ends, each naming the timed command on the main thread, if any
     (2026-11-23: a hang with the glass hidden had left no line).
+  - **An exit line in the same log.** Every deliberate end writes `quit by=` and where it was
+    asked from: `dock-button`, `glass-button`, `tray-menu`, `right-click-menu`,
+    `windows-session-end`, or `restart-manager` when an installer or uninstaller closes the
+    app through Windows. A restart by ReviewGlass itself has its recovery line instead. An end
+    with neither was a stop from outside (Stop ReviewGlass, Task Manager) or a death. Not yet seen from a running build.
   - **Pane detection** (`adr.rg.017`): the column under the cursor is found from pixels -
     a gutter or a border line between two textured spans is a boundary, an indentation
     gap narrower than a gutter is not - and a tracker holds the column through brief
@@ -1128,11 +1152,33 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   replaced at every start when they differ from the ones the app ships. The uninstaller runs
   `reviewglass.exe --remove-integration` and the installer's last step runs
   `--restore-integration`, so an upgrade that uninstalls first keeps the connection.
+- **Two copies of the user's settings**, beside `settings.json`:
+  - `settings.json.bak-reviewglass` is the file from before Connect. Only a Connect that
+    starts a new connection writes it, and Connect says when it replaces an earlier copy.
+  - `settings.json.bak-reviewglass-last` is the file as the last other change found it:
+    Disconnect, the uninstaller, or completing a part connection. A new Connect removes it.
+  - An upgrade that uninstalls first leaves the first copy alone. One that a version up to
+    0.2.0 overwrote is told by ReviewGlass's entries in it, and is replaced.
+- **The user's keys keep their order** through Connect and Disconnect.
+- **The uninstaller's order:** it asks to close a running ReviewGlass first, and only then
+  calls `--remove-integration`, so Cancel changes nothing. While disconnected, that call
+  removes a `reconnect.json` older than the hour in which it stands.
+- **The publisher** is Sunrise Software Oy, set in `tauri.conf.json` and read from there by
+  the winget manifest, because winget finds an installed package by name and publisher.
+- **What an uninstall leaves**, as the README tells the user:
+  - `~/.reviewglass`: the logs, the spool, recordings, and up to three small records
+    (`reconnect.json`, `autostart-restore.json`, `restarts.json`);
+  - the app's settings under `%APPDATA%`, its web views' data under `%LOCALAPPDATA%`, and
+    the key `HKCU\Software\Sunrise Software Oy\ReviewGlass`, which the uninstaller's own
+    "Delete the application data" removes;
+  - the copies of the Claude Code settings, saved pictures, and an Explain key in Windows
+    Credential Manager.
 - **Start with Windows** (`adr.rg.039`, `autostart.rs`): Tauri's uninstaller deletes the
   Run value. The same two calls carry the user's choice over an upgrade, by a marker,
   `~/.reviewglass/autostart-restore.json`, that is good for an hour. A real uninstall
   leaves no Run value.
-- Neither the installer nor an upgrade nor an uninstall has been run on a machine yet (7).
+- Neither the installer nor an upgrade nor an uninstall has been run on a machine yet (7);
+  the test that will is written (8.5).
 
 ---
 
@@ -1175,7 +1221,7 @@ Each phase is independently useful and independently shippable.
 | **P9** | The glass in other applications | `capture-engine`, `glass-window`, a reader of other applications' structure | **Started** (D9): the privacy line (`adr.rg.032`) and the recorder are built, and the glass already gives a locked pane up to a window in front and reads it by pixels (`adr.rg.033`). The owner's report of 2026-11-11 asks for another means before the lock is built: the box jumps with size changes, the column wavers with the text's width, Excel does not work, File Explorer's folder tree is not a box, overlapping windows confuse it. The plan as first written: a click in another application locks the glass to its reading area - a page's main content, an editor's text - as a click on a Code pane does, with Lock here and the box along the area's edges; where an application says nothing about its structure, the pixel column detector stays. Starts with a measurement of what Chrome, Edge, VS Code and the terminals expose, and the privacy line of `adr.rg.032`; the recorder that measures it is built (5.6) |
 | **P6b** | Hawk eye | `explain-service`, `explain-backend`, `diff-service` | **Vision.** A watcher through the P6 backend that reads the columns and the new code as they change and raises what looks wrong. A continuous send is a new privacy line (opt-in, per repository, denylist, payload disclosed) and needs its own decision before anything is built |
 | **P5** | Cache & PR panels | drawer tabs | Waits (D8). `prompt_cache` and `pr` surfaces rendered, absent-data paths verified |
-| **P7** | Packaging | `installer-integration`, the release workflow | **Steps 1-4 built** (2026-11-23): the version and About, Connect in Settings, the NSIS installer, the release workflow with winget's manifests; Start with Windows beside them (D11). **Step 5 is open:** the installer run on a clean Windows, and then the owner publishes the draft. Exit: clean install, upgrade and uninstall on a fresh Windows 11 machine; both collectors placed and replaced on upgrade; the settings step visible and undoable; the app's own toast identity; Stop ReviewGlass in the Start Menu; a release on GitHub and its winget manifest (D10) |
+| **P7** | Packaging | `installer-integration`, the release workflow | **Steps 1-4 built** (2026-11-23): the version and About, Connect in Settings, the NSIS installer, the release workflow with winget's manifests; Start with Windows beside them (D11). **Step 5 is open:** the installer run on a clean Windows, and then the owner publishes the draft. Its test is written (8.5, 2026-12-26) and waits for Windows Sandbox on the owner's PC. Exit: clean install, upgrade and uninstall on a fresh Windows 11 machine; both collectors placed and replaced on upgrade; the settings step visible and undoable; the app's own toast identity; Stop ReviewGlass in the Start Menu; a release on GitHub and its winget manifest (D10) |
 | **P8** | Public release | — | A signed or documented installer, release notes. The name is kept (D4) and the repository is already public |
 | **v2** | macOS, Codex adapter | new `session-source` impl, ScreenCaptureKit backend | out of v1 scope |
 
@@ -1188,7 +1234,8 @@ primary surface.
 mark, Start with Windows, one look, recovery, the audit for hangs, and the housekeeping
 list of 2026-10-04. What remains of it is the owner's look, and four things only a real
 machine can show: a sign-in with the switch on, a monitor unplugged, a real popped-out
-session window, and the installer.
+session window, and the installer. **0.2.1**, the same day, added no phase either: it is P7's
+step 5 prepared, and what preparing it found.
 
 ---
 
@@ -1210,6 +1257,14 @@ Three binaries ship: the app, and the two collectors - the statusLine collector 
 PostToolUse hook collector - placed by Connect under `~/.reviewglass/bin` (`adr.rg.010`,
 `adr.rg.019`), which is why the crate declares `default-run`.
 
+Two licence files are installed beside the app, and Settings > About opens them:
+`LICENSE.txt`, and `THIRD-PARTY-NOTICES.txt` with the components and their licence texts.
+`pnpm notices` (`scripts/notices.mjs`) makes the second from what ships: the crates of the
+three binaries by `cargo tree`, and the JavaScript packages Vite put in the pages. A licence
+outside the accepted list (`scripts/notices/about.toml`) stops it. `pnpm check` compares the
+file with the lockfiles, and CI and the release workflow also with the built pages, so a
+dependency change without it fails.
+
 Starting with Windows is not the installer's to decide: the app's own switch does it, off
 by default (D11).
 
@@ -1227,7 +1282,8 @@ line (8.4) holds without an exception.
    `winget upgrade` updates ReviewGlass the way it updates the rest of the machine.
 
 A release is a `v*` tag: `.github/workflows/release.yml` checks the version, runs CI's
-gates, builds the installer and makes a **draft** release, which the owner publishes.
+gates, builds the installer and makes a **draft** release, which the owner publishes after
+the install test has passed on it (8.5).
 
 Not taken: Tauri's updater plugin (`"createUpdaterArtifacts": true`, signed `.sig` files
 checked against a project keypair), which would make the app ask a server for versions.
@@ -1239,11 +1295,19 @@ strand installed copies.
 
 Not required for personal use or an open-source release. A SmartScreen warning on an
 unsigned build is expected and should be documented in the README rather than worked
-around. If signing is added later, the free route for open-source projects (the
-SignPath Foundation) comes first; Microsoft's own Artifact Signing service (from about
-$10/month, no hardware token) is the paid route, its availability to an individual
-outside North America to be checked; an EV certificate no longer bypasses the first-run
-SmartScreen prompt and does not justify its premium.
+around. An EV certificate no longer bypasses the first-run SmartScreen prompt and does
+not justify its premium.
+
+Two options stand side by side. Neither is decided, applied for or bought:
+
+- **SignPath Foundation:** free for open-source projects, by application.
+- **Microsoft Artifact Signing** (formerly Trusted Signing), as researched on 2026-12-26: the
+  Basic plan is USD 9.99 a month for 5 000 signatures a month and one certificate profile
+  of each type, with no hardware token. The certificate names the publisher, not the
+  application, so one subscription would sign every product of Sunrise Software Oy. Public
+  Trust is available to organisations in the EU by Microsoft's quickstart; to individuals
+  only in the USA and Canada, by community answers. The validation of the company's identity
+  can be refused.
 
 ### 8.4 Privacy posture
 
@@ -1277,8 +1341,8 @@ Stated plainly in the README, because it is a genuine differentiator:
 - A crash writes one line - build, thread, place, message - to
   `~/.reviewglass/panic.log`, on this machine only. The stall log
   (`~/.reviewglass/stall.log`) holds timings, sizes and command names, what recovery and
-  a change of screens did, and the names of settings that could not be read - never their
-  values, never pixels or text.
+  a change of screens did, where a quit was asked from, and the names of settings that
+  could not be read - never their values, never pixels or text.
 - Start with Windows is one value in the registry, there only while the switch is on:
   ReviewGlass's own path, in the user's Run key (`adr.rg.039`). Two small files beside the
   logs hold the app's bookkeeping: `restarts.json`, the times of its own restarts, and
@@ -1304,6 +1368,23 @@ a few minutes after start): 318 MB of private bytes across ten processes, 15 MB 
 Rust core and the rest nine WebView2 processes (660 MB of working set). The stack table's
 "a fraction of Electron's 200-300 MB" still does not hold as written. This is recorded
 rather than quietly dropped, and it should not stand in the README unexamined.
+
+### 8.5 The install test
+
+The gate before a release is published: `scripts/install-test/run.ps1` runs a release,
+drafts too, in Windows Sandbox and writes a report.
+
+- **It covers** a silent install and one by double click, the first start, Stop
+  ReviewGlass and a quit, Connect and Disconnect with both copies of the settings, Start
+  with Windows, the uninstaller answered with Cancel and with OK, what an uninstall leaves,
+  and the upgrade from an older version. What it cannot check (SmartScreen, a real sign-in,
+  how anything looks, the glass over a Claude window) is listed in its README.
+- **It MUST NOT be able to act on a real machine.** Every function that stops, starts,
+  installs, deletes or writes checks first that it runs as the sandbox's own Windows user,
+  or that its resolved paths are under the self-test's temp folder. The self-test proves
+  the refusal.
+- **State (2026-12-26):** the self-test passes 143 of 143 against pretend machines. It has
+  never run in a real sandbox.
 
 ---
 
@@ -1335,6 +1416,9 @@ rather than quietly dropped, and it should not stand in the README unexamined.
 | The dock's window is subclassed to hear of a changed screen | A fault there is a fault in the dock's own messages | tao passes on neither message, so there was no smaller way. The hook only signals, and the work is done later (`adr.rg.041`). Not yet observed with a real monitor change |
 | The Claude app's second window is not what was assumed | A lock stays while the glass reads another window | The rule needs a window with a caption and no owner; none was open to measure. If a popped-out one is different, the behaviour is what it was before (`adr.rg.033`, amended) |
 | The new look is wrong to the eye that uses it | The tool is worse where it was calm | The bars follow the theme and the halo stands still; contrast is measured, the look is not. The owner accepted `adr.rg.044` on 2026-12-26 with the build in use; the dark theme in the real windows is still to be looked at |
+| The sandbox image's own WebView2 is broken | The first silent install in the install test fails for the image's reason | By user reports (WebView2Feedback#5697, open) the runtime's files are there but not registered, and Microsoft's installer for it fails. The test records it, registers the runtime and goes on; how ReviewGlass's installer handles a missing runtime is then not proven |
+| The install test's expectations are read from source | A failed step may be a wrong expectation, not a fault | Until the first real run the report marks each such step, and the expectation is checked first (8.5) |
+| A dependency is raised without its notices | The package would ship a notices file that is not true | `pnpm check` and CI fail until `pnpm notices` has been run on that branch, a Dependabot bump included. It needs `cargo-about` (8.1) |
 | The name is shared with unrelated products | A visitor finds someone else | Accepted (D4): the description and tagline say "for Claude Code"; the research is kept |
 | Scope creep into an IDE | Project never ships | Non-goals in 2.2 are binding |
 
@@ -1362,6 +1446,8 @@ rather than quietly dropped, and it should not stand in the README unexamined.
 - A hang is read from the stall log's `main ... hang` lines before anything is guessed;
   a hung app is ended with Stop ReviewGlass, never by guessing which `msedgewebview2.exe`
   is ours.
+- An end of the app is read from the stall log's `quit by=` line first: without one, it was
+  stopped from outside or it died.
 - When the owner reports a slowdown, measure it before fixing it: the stall log
   (`~/.reviewglass/stall.log`) names the stage; per-process CPU separates ReviewGlass from
   the sessions' own builds.
