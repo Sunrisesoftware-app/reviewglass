@@ -78,6 +78,7 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "Sunrise Software Oy",
     "targets": [
       "nsis"
     ],
