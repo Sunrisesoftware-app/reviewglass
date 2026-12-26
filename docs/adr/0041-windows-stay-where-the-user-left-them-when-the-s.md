@@ -1,6 +1,6 @@
 # ADR-0041: Windows stay where the user left them when the screens change, and the dock grows with the display scaling
 
-**Status:** Proposed
+**Status:** Accepted
 **Atlas id:** `adr.rg.041`
 **Links:** `rg.dock-window` (Dock), `rg.glass-window` (Glass window), `rg.config-store` (Config store), `reviewglass`
 
@@ -19,4 +19,4 @@ ReviewGlass acts once, after the screens have been quiet for 0.9 s, and only if 
 
 ## Consequences
 
-Docking a laptop and a monitor that sleeps overnight cost nothing: no window is lost and none is moved for good. The dock's window is subclassed to hear WM_DISPLAYCHANGE and work-area changes, which tao does not pass on. At 100 % nothing changes by a pixel (pinned by tests); above 100 % an old config's drawer opens larger than before, never larger than fits. If Fit changes the glass's width while it is displaced, the temporary place becomes its own. The glass's size is still in physical pixels and tao rescales it on a scaling change, as before. Rejected: re-centring (it jumps); storing the new place (the user's is lost); leaving it to Windows (it moves windows without regard to the dock's corner); polling the screens (an idle cost). Built 26.12.2026; proposed until it has been observed with a real monitor change.
+Docking a laptop and a monitor that sleeps overnight cost nothing: no window is lost and none is moved for good. The dock's window is subclassed to hear WM_DISPLAYCHANGE and work-area changes, which tao does not pass on. At 100 % nothing changes by a pixel (pinned by tests); above 100 % an old config's drawer opens larger than before, never larger than fits. If Fit changes the glass's width while it is displaced, the temporary place becomes its own. The glass's size is still in physical pixels and tao rescales it on a scaling change, as before. Rejected: re-centring (it jumps); storing the new place (the user's is lost); leaving it to Windows (it moves windows without regard to the dock's corner); polling the screens (an idle cost). Built 26.12.2026. Accepted by the owner on 26.12.2026; a real monitor unplug and a scaling change are still to be observed.

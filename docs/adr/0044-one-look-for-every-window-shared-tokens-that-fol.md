@@ -1,6 +1,6 @@
 # ADR-0044: One look for every window: shared tokens that follow the Windows theme, line icons, and a harness that renders every state
 
-**Status:** Proposed
+**Status:** Accepted
 **Atlas id:** `adr.rg.044`
 **Links:** `rg.glass-window` (Glass window), `rg.dock-window` (Dock), `rg.panel-window` (Panel (the dock's drawer)), `rg.halo-window` (Cursor halo), `rg.finder-window` (Viewfinder), `reviewglass`
 
@@ -19,4 +19,4 @@ src/lib/theme.css is the one source of colours, type sizes, spacing, the focus r
 
 ## Consequences
 
-The windows read as one product next to the Claude app in either theme, and a change to the look can be seen and measured without the app, by an agent as well as by a person. The bars are no longer always dark: with a light Windows theme the dock strip and the glass's bar are light (to go back, give the chrome tokens the dark values in theme.css). The halo no longer pulses. A right-click on a bar button no longer activates it. The harness reports and does not yet fail a build. Rejected: copying the Claude app's own styles or assets (not ours to use, and they change); a component library (weight for five small pages); keeping the bars dark in both themes (foreign beside a light app, by the owner's standard). Built 25-26.12.2026 on the agent's judgement under the owner's standard; proposed until the owner has seen it, the theme-following bars and the still halo in particular.
+The windows read as one product next to the Claude app in either theme, and a change to the look can be seen and measured without the app, by an agent as well as by a person. The bars are no longer always dark: with a light Windows theme the dock strip and the glass's bar are light (to go back, give the chrome tokens the dark values in theme.css). The halo no longer pulses. A right-click on a bar button no longer activates it. The harness reports and does not yet fail a build. Rejected: copying the Claude app's own styles or assets (not ours to use, and they change); a component library (weight for five small pages); keeping the bars dark in both themes (foreign beside a light app, by the owner's standard). Built 25-26.12.2026 on the agent's judgement under the owner's standard. Accepted by the owner on 26.12.2026, with the 0.2.0 build in use on his machine.

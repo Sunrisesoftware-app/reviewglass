@@ -1,6 +1,6 @@
 # ADR-0042: ReviewGlass recovers by itself: a dead page is loaded again, a lost browser process restarts the app, an ended capture starts again
 
-**Status:** Proposed
+**Status:** Accepted
 **Atlas id:** `adr.rg.042`
 **Links:** `rg.glass-window` (Glass window), `rg.dock-window` (Dock), `rg.capture-engine` (Capture engine), `reviewglass`
 
@@ -19,4 +19,4 @@ Every ReviewGlass webview is watched for WebView2's ProcessFailed. A page whose 
 
 ## Consequences
 
-A crash in a web process costs half a second instead of the tool; a driver reset costs about two. The app may restart itself, which is new: after such a restart the glass is hidden, as at any start, and the single-instance rule (adr.rg.015) and the session-end path stand as before. A page left alone after three reloads stays blank until the app is restarted, and a session picked by hand in the drawer is forgotten when that page reloads. Whether a lost graphics device always ends the capture (so that the restart sees it) is not confirmed. Rejected: recreating the windows after a browser-process exit (all their wiring redone, untested, for a rare event); reloading without a limit (a page that dies at load would loop); restarting the capture at once (a broken driver would be hammered). Built 26.12.2026; proposed until the reload and the restart have been observed on a release build.
+A crash in a web process costs half a second instead of the tool; a driver reset costs about two. The app may restart itself, which is new: after such a restart the glass is hidden, as at any start, and the single-instance rule (adr.rg.015) and the session-end path stand as before. A page left alone after three reloads stays blank until the app is restarted, and a session picked by hand in the drawer is forgotten when that page reloads. Whether a lost graphics device always ends the capture (so that the restart sees it) is not confirmed. Rejected: recreating the windows after a browser-process exit (all their wiring redone, untested, for a rare event); reloading without a limit (a page that dies at load would loop); restarting the capture at once (a broken driver would be hammered). Built 26.12.2026. Observed on the 0.2.0 release build the same day: a render process ended by hand was reloaded with its still and zoom, and the browser process ended by hand restarted the app once (1 of 3). Accepted by the owner on 26.12.2026.
