@@ -676,6 +676,16 @@ struct Reconnect {
     record: Record,
 }
 
+impl Reconnect {
+    fn stands_at(&self, now: u64) -> bool {
+        now.saturating_sub(self.at) <= RECONNECT_WITHIN_S
+    }
+}
+
+fn read_marker(p: &Paths) -> Option<Reconnect> {
+    serde_json::from_slice(&fs::read(&p.reconnect).ok()?).ok()
+}
+
 pub(crate) fn now_s() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -694,6 +704,9 @@ fn remove_at(p: &Paths, now: u64) -> Result<IntegrationState, String> {
         };
         let bytes = serde_json::to_vec_pretty(&marker).unwrap_or_default();
         write_atomic(&p.reconnect, &bytes).map_err(|e| format!("marker: {e}"))?;
+    } else if read_marker(p).is_none_or(|m| !m.stands_at(now)) {
+        // One no install came for. A fresh one stays: this may be a second try.
+        let _ = fs::remove_file(&p.reconnect);
     }
     disconnect_at(p, true)
 }
@@ -702,16 +715,11 @@ fn remove_at(p: &Paths, now: u64) -> Result<IntegrationState, String> {
 /// the hour, with the user's own status line chained or replaced as it was. Without a
 /// fresh marker it does nothing: a first install connects only on the user's Connect.
 fn restore_at(p: &Paths, now: u64) -> Result<bool, String> {
-    let Ok(bytes) = fs::read(&p.reconnect) else {
-        return Ok(false);
-    };
+    let marker = read_marker(p).filter(|m| m.stands_at(now));
     let _ = fs::remove_file(&p.reconnect);
-    let Ok(marker) = serde_json::from_slice::<Reconnect>(&bytes) else {
+    let Some(marker) = marker else {
         return Ok(false);
     };
-    if now.saturating_sub(marker.at) > RECONNECT_WITHIN_S {
-        return Ok(false);
-    }
     let existing = if marker.record.chain {
         Existing::Chain
     } else {
@@ -1247,8 +1255,16 @@ mod tests {
         assert!(!state_at(&p).connected);
         assert!(!p.reconnect.exists());
 
+        // An uninstall while disconnected takes an old marker away and keeps a fresh one.
+        connect_at(&p, Existing::Replace).unwrap();
+        remove_at(&p, 20_000).unwrap();
+        remove_at(&p, 20_060).unwrap();
+        assert!(p.reconnect.exists());
+        remove_at(&p, 20_000 + 7_200).unwrap();
+        assert!(!p.reconnect.exists());
+
         // A first install with no marker does nothing.
-        assert!(!restore_at(&p, 20_000).unwrap());
+        assert!(!restore_at(&p, 30_000).unwrap());
         let _ = fs::remove_dir_all(p.settings.parent().unwrap().parent().unwrap());
     }
 
