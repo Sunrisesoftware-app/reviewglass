@@ -49,3 +49,9 @@ here. A hand edit here is lost on the next run.
 - [ADR-0036](0036-a-session-in-a-window-of-its-own-is-read-by-its-.md) — A session in a window of its own is read by its message column, and Fit has a widest glass the user sets *(accepted)*
 - [ADR-0037](0037-updates-are-the-user-s-to-fetch-github-releases-.md) — Updates are the user's to fetch: GitHub Releases and winget, and the app never asks the network for a version *(accepted)*
 - [ADR-0038](0038-the-claude-code-integration-is-a-visible-step-in.md) — The Claude Code integration is a visible step in the app, with an undo, and the uninstaller asks the app to reverse it *(accepted)*
+- [ADR-0039](0039-reviewglass-may-start-with-windows-a-toggle-that.md) — ReviewGlass may start with Windows: a toggle that is off by default, kept in the user's Run key and nowhere else *(accepted)*
+- [ADR-0040](0040-still-from-the-dock-keeps-what-the-glass-showed-.md) — Still from the dock keeps what the glass showed, and a still stays the same still until it is resumed *(accepted)*
+- [ADR-0041](0041-windows-stay-where-the-user-left-them-when-the-s.md) — Windows stay where the user left them when the screens change, and the dock grows with the display scaling *(proposed)*
+- [ADR-0042](0042-reviewglass-recovers-by-itself-a-dead-page-is-lo.md) — ReviewGlass recovers by itself: a dead page is loaded again, a lost browser process restarts the app, an ended capture starts again *(proposed)*
+- [ADR-0043](0043-the-product-has-its-own-mark-the-glass-over-a-pa.md) — The product has its own mark: the glass over a page, reading two lines large *(accepted)*
+- [ADR-0044](0044-one-look-for-every-window-shared-tokens-that-fol.md) — One look for every window: shared tokens that follow the Windows theme, line icons, and a harness that renders every state *(proposed)*

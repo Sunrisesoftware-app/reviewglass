@@ -15,7 +15,7 @@ Both surfaces read the same ~/.claude/settings.json but expose different native 
 
 ## Decision
 
-One build, one installer configuration, both surfaces supported. statusLine reaches CLI sessions only; Desktop sessions are reached through their JSONL transcript, so rg.session-source ships BOTH implementations in v1 rather than one plus a conditional fallback. Every SessionSnapshot carries a surface marker taken from the transcript's entrypoint field.
+One build, one installer configuration, both surfaces supported. statusLine reaches CLI sessions only; Desktop sessions are reached through their JSONL transcript, so rg.session-source ships BOTH implementations in v1 rather than one plus a conditional fallback. Every SessionSnapshot carries a surface marker taken from the transcript's entrypoint field. Amended 26.12.2026: a print-mode run (claude -p, transcript entrypoint sdk-cli) is a surface of its own, print. Its hooks run, so its edits reach the Diff tab, but it has no status line: it is listed as claude -p with the reason its figures are absent, and it never counts as a CLI session for the gauge (adr.rg.009).
 
 ## Consequences
 
