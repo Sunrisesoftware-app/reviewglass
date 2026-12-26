@@ -5,7 +5,10 @@
 //! Connect copies the two collectors (adr.rg.010) from beside the app into
 //! `~/.reviewglass/bin` (adr.rg.019), keeps the settings file as it was in
 //! `settings.json.bak-reviewglass`, and adds ReviewGlass's `statusLine` and
-//! `PostToolUse` hook with an atomic write that keeps every other key, in its order. An
+//! `PostToolUse` hook with an atomic write that keeps every other key, in its order.
+//! That copy is the user's settings from before ReviewGlass, so only a Connect that
+//! starts a new connection writes it; every other change keeps the file it changes in
+//! `settings.json.bak-reviewglass-last`. An
 //! existing status line of the user's own is kept in `~/.reviewglass/integration.json`:
 //! chained, the statusLine collector runs it and prints its line; replaced, it is only
 //! remembered. Disconnect removes exactly ReviewGlass's entries and puts the user's own
@@ -30,7 +33,10 @@ const COLLECTORS: [&str; 2] = [STATUSLINE_EXE, HOOK_EXE];
 const HOOK_MATCHER: &str = "Edit|Write|MultiEdit|NotebookEdit";
 /// Seconds Claude Code gives the hook; it exits in milliseconds.
 const HOOK_TIMEOUT_S: u64 = 5;
+/// The settings from before Connect: never a file with ReviewGlass's entries in it.
 const BACKUP_NAME: &str = "settings.json.bak-reviewglass";
+/// The settings from before ReviewGlass's last change, where that was not a new Connect.
+const LAST_NAME: &str = "settings.json.bak-reviewglass-last";
 
 // ---- paths -------------------------------------------------------------------
 
@@ -223,6 +229,11 @@ fn has_our_hook(m: &Map<String, Value>) -> bool {
         .any(|c| is_ours(c, HOOK_EXE))
 }
 
+/// Any part of ReviewGlass's in the settings: this is no longer the user's file alone.
+fn has_ours(m: &Map<String, Value>) -> bool {
+    status_line_state(m) == StatusLineState::Ours || has_our_hook(m)
+}
+
 // ---- planning a connect and a disconnect (pure) --------------------------------------
 
 /// What to do with a status line of the user's own.
@@ -304,7 +315,8 @@ pub fn plan_connect(
 }
 
 /// Remove exactly ReviewGlass's entries and put the user's own status line back.
-/// Returns the settings and whether anything changed.
+/// Returns the settings and whether anything changed. Keys go by `shift_remove`:
+/// `Map::remove` moves the last key into the gap, and the user's order with it.
 pub fn plan_disconnect(
     mut settings: Map<String, Value>,
     record: &Record,
@@ -313,7 +325,7 @@ pub fn plan_disconnect(
     if status_line_state(&settings) == StatusLineState::Ours {
         match &record.previous_status_line {
             Some(prev) => settings.insert("statusLine".into(), prev.clone()),
-            None => settings.remove("statusLine"),
+            None => settings.shift_remove("statusLine"),
         };
         changed = true;
     }
@@ -341,12 +353,12 @@ pub fn plan_disconnect(
             empty_ptu = groups.is_empty();
         }
         if empty_ptu {
-            hooks.remove("PostToolUse");
+            hooks.shift_remove("PostToolUse");
         }
         empty_hooks = hooks.is_empty();
     }
     if empty_hooks {
-        settings.remove("hooks");
+        settings.shift_remove("hooks");
     }
     (settings, changed)
 }
@@ -381,8 +393,16 @@ pub struct IntegrationState {
     pub managed_hooks_only: bool,
     pub collectors: Vec<CollectorState>,
     pub bin_dir: Option<String>,
+    /// The settings from before Connect, and whether such a copy is there.
     pub backup_path: Option<String>,
     pub backup_exists: bool,
+    /// The settings from before ReviewGlass's last change, when that is another file.
+    pub last_backup_path: Option<String>,
+    /// Where Connect would keep the settings as they are now; none when it would change
+    /// nothing in them.
+    pub connect_backup_path: Option<String>,
+    /// That copy takes the place of an earlier one.
+    pub connect_replaces_backup: bool,
     /// The status line and the hook are ReviewGlass's and the collectors are installed.
     pub connected: bool,
 }
@@ -416,6 +436,31 @@ fn backup_path_of(settings: &Path) -> PathBuf {
     settings.with_file_name(BACKUP_NAME)
 }
 
+fn last_path_of(settings: &Path) -> PathBuf {
+    settings.with_file_name(LAST_NAME)
+}
+
+/// Whether the copy from before Connect is there and is one. Versions up to 0.2.0 wrote
+/// the connected file over it on Disconnect; such a copy is not the user's settings.
+fn has_users_backup(settings: &Path) -> bool {
+    fs::read(backup_path_of(settings))
+        .is_ok_and(|b| !matches!(parse_settings(Some(&b)), Found::Object(m) if has_ours(&m)))
+}
+
+/// Keep `bytes`, the settings about to be changed. `new_connection`: they are the user's
+/// own from before ReviewGlass, so they become the copy from before Connect, and the
+/// copy of an earlier change is out of date. Any other change leaves that copy alone.
+fn keep_backup(settings: &Path, bytes: &[u8], new_connection: bool) -> Result<(), String> {
+    let last = last_path_of(settings);
+    if new_connection {
+        write_atomic(&backup_path_of(settings), bytes).map_err(|e| format!("backup: {e}"))?;
+        let _ = fs::remove_file(last);
+        Ok(())
+    } else {
+        write_atomic(&last, bytes).map_err(|e| format!("backup: {e}"))
+    }
+}
+
 pub fn state() -> IntegrationState {
     match Paths::real() {
         Ok(p) => state_at(&p),
@@ -433,6 +478,9 @@ pub fn state() -> IntegrationState {
             bin_dir: None,
             backup_path: None,
             backup_exists: false,
+            last_backup_path: None,
+            connect_backup_path: None,
+            connect_replaces_backup: false,
             connected: false,
         },
     }
@@ -452,6 +500,15 @@ pub fn state_at(p: &Paths) -> IntegrationState {
     let flag = |k: &str| map.get(k).and_then(Value::as_bool).unwrap_or(false);
     let installed = collectors.iter().all(|c| c.installed);
     let backup = backup_path_of(&p.settings);
+    let last = last_path_of(&p.settings);
+    let new_connection = !has_ours(&map);
+    let connect_backup = if settings != "ok" || (status_line == StatusLineState::Ours && hook) {
+        None
+    } else if new_connection {
+        Some(&backup)
+    } else {
+        Some(&last)
+    };
     IntegrationState {
         settings_path: Some(command_path(&p.settings)),
         settings,
@@ -470,8 +527,11 @@ pub fn state_at(p: &Paths) -> IntegrationState {
         managed_hooks_only: flag("allowManagedHooksOnly"),
         collectors,
         bin_dir: Some(command_path(&p.bin)),
-        backup_exists: backup.is_file(),
+        backup_exists: has_users_backup(&p.settings),
         backup_path: Some(command_path(&backup)),
+        last_backup_path: last.is_file().then(|| command_path(&last)),
+        connect_replaces_backup: connect_backup.is_some_and(|b| b.is_file()),
+        connect_backup_path: connect_backup.map(|b| command_path(b)),
     }
 }
 
@@ -540,6 +600,12 @@ pub fn connect(existing: Existing) -> Result<IntegrationState, String> {
 }
 
 pub fn connect_at(p: &Paths, existing: Existing) -> Result<IntegrationState, String> {
+    connect_with(p, existing, false)
+}
+
+/// `resume`: the connection an upgrade took down is put back, so a copy from before
+/// Connect that is still the user's own stays as it is.
+fn connect_with(p: &Paths, existing: Existing, resume: bool) -> Result<IntegrationState, String> {
     let bytes = fs::read(&p.settings).ok();
     let map = match parse_settings(bytes.as_deref()) {
         Found::Absent => Map::new(),
@@ -556,10 +622,11 @@ pub fn connect_at(p: &Paths, existing: Existing) -> Result<IntegrationState, Str
         ));
     }
     refresh_collectors_at(p, false)?;
+    let new_connection = !has_ours(&map) && !(resume && has_users_backup(&p.settings));
     let plan = plan_connect(map, &p.bin, existing, &read_record_at(&p.record));
     if plan.changed {
         if let Some(b) = &bytes {
-            write_atomic(&backup_path_of(&p.settings), b).map_err(|e| format!("backup: {e}"))?;
+            keep_backup(&p.settings, b, new_connection)?;
         }
         let rec = serde_json::to_vec_pretty(&plan.record).unwrap_or_default();
         write_atomic(&p.record, &rec).map_err(|e| format!("record: {e}"))?;
@@ -581,8 +648,7 @@ pub fn disconnect_at(p: &Paths, remove_collectors: bool) -> Result<IntegrationSt
         let (next, changed) = plan_disconnect(map, &record);
         if changed {
             if let Some(b) = &bytes {
-                write_atomic(&backup_path_of(&p.settings), b)
-                    .map_err(|e| format!("backup: {e}"))?;
+                keep_backup(&p.settings, b, false)?;
             }
             write_atomic(&p.settings, &pretty(&next)).map_err(|e| format!("settings: {e}"))?;
         }
@@ -610,6 +676,16 @@ struct Reconnect {
     record: Record,
 }
 
+impl Reconnect {
+    fn stands_at(&self, now: u64) -> bool {
+        now.saturating_sub(self.at) <= RECONNECT_WITHIN_S
+    }
+}
+
+fn read_marker(p: &Paths) -> Option<Reconnect> {
+    serde_json::from_slice(&fs::read(&p.reconnect).ok()?).ok()
+}
+
 pub(crate) fn now_s() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -628,6 +704,9 @@ fn remove_at(p: &Paths, now: u64) -> Result<IntegrationState, String> {
         };
         let bytes = serde_json::to_vec_pretty(&marker).unwrap_or_default();
         write_atomic(&p.reconnect, &bytes).map_err(|e| format!("marker: {e}"))?;
+    } else if read_marker(p).is_none_or(|m| !m.stands_at(now)) {
+        // One no install came for. A fresh one stays: this may be a second try.
+        let _ = fs::remove_file(&p.reconnect);
     }
     disconnect_at(p, true)
 }
@@ -636,22 +715,17 @@ fn remove_at(p: &Paths, now: u64) -> Result<IntegrationState, String> {
 /// the hour, with the user's own status line chained or replaced as it was. Without a
 /// fresh marker it does nothing: a first install connects only on the user's Connect.
 fn restore_at(p: &Paths, now: u64) -> Result<bool, String> {
-    let Ok(bytes) = fs::read(&p.reconnect) else {
-        return Ok(false);
-    };
+    let marker = read_marker(p).filter(|m| m.stands_at(now));
     let _ = fs::remove_file(&p.reconnect);
-    let Ok(marker) = serde_json::from_slice::<Reconnect>(&bytes) else {
+    let Some(marker) = marker else {
         return Ok(false);
     };
-    if now.saturating_sub(marker.at) > RECONNECT_WITHIN_S {
-        return Ok(false);
-    }
     let existing = if marker.record.chain {
         Existing::Chain
     } else {
         Existing::Replace
     };
-    connect_at(p, existing).map(|s| s.connected)
+    connect_with(p, existing, true).map(|s| s.connected)
 }
 
 /// `reviewglass.exe --remove-integration`: the uninstaller's call, handled before Tauri
@@ -760,6 +834,79 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(inner, ["b", "a"]);
+    }
+
+    /// Two JSON objects compare equal whatever their keys' order; their text does not.
+    fn text(m: &Map<String, Value>) -> String {
+        String::from_utf8(pretty(m)).unwrap()
+    }
+
+    #[test]
+    fn disconnect_keeps_the_order_of_the_users_keys() {
+        // Keys from before Connect, and keys, events and hooks added after it.
+        let before = obj(json!({"zeta": 1, "alpha": {"b": 2, "a": 1}, "theme": "dark"}));
+        let mut s = plan_connect(before, &bin(), Existing::Chain, &Record::default()).settings;
+        for k in ["model", "env", "language"] {
+            s.insert(k.into(), json!(k));
+        }
+        let hooks = s["hooks"].as_object_mut().unwrap();
+        for k in ["Stop", "PreToolUse", "Notification"] {
+            hooks.insert(
+                k.into(),
+                json!([{"hooks": [{"type": "command", "command": k}]}]),
+            );
+        }
+        let (back, _) = plan_disconnect(s, &Record::default());
+        let keys = |m: &Map<String, Value>| m.keys().cloned().collect::<Vec<_>>().join(" ");
+        assert_eq!(keys(&back), "zeta alpha theme hooks model env language");
+        assert_eq!(
+            keys(back["hooks"].as_object().unwrap()),
+            "Stop PreToolUse Notification"
+        );
+
+        // ReviewGlass's entries first, between and last, with nothing left under `hooks`.
+        let line = json!({"type": "command", "command": "C:/x/reviewglass-statusline.exe"});
+        let hook = json!({"PostToolUse": [{"hooks": [{"type": "command", "command": "C:/x/reviewglass-hook.exe"}]}]});
+        for at in 0..=4 {
+            let mut m = Map::new();
+            for (i, k) in ["d", "a", "c", "b"].iter().enumerate() {
+                if i == at {
+                    m.insert("statusLine".into(), line.clone());
+                    m.insert("hooks".into(), hook.clone());
+                }
+                m.insert((*k).into(), json!(i));
+            }
+            if at == 4 {
+                m.insert("hooks".into(), hook.clone());
+                m.insert("statusLine".into(), line.clone());
+            }
+            assert_eq!(keys(&plan_disconnect(m, &Record::default()).0), "d a c b");
+        }
+    }
+
+    #[test]
+    fn disconnect_keeps_the_order_of_the_users_hooks_and_of_a_restored_status_line() {
+        let mine = json!({"type": "command", "command": "mine", "padding": 0});
+        let h = |c: &str| json!({"type": "command", "command": c});
+        let user = obj(json!({"b": 1, "statusLine": mine, "a": 2, "hooks": {
+            "Stop": [{"hooks": [h("s")]}],
+            "PostToolUse": [{"matcher": "Bash", "hooks": [h("1")]}],
+            "PreToolUse": [{"hooks": [h("p")]}]
+        }, "c": 3}));
+        let p = plan_connect(user.clone(), &bin(), Existing::Chain, &Record::default());
+        let (back, _) = plan_disconnect(p.settings.clone(), &p.record);
+        assert_eq!(text(&back), text(&user));
+
+        // The user adds groups after ReviewGlass's and hooks around it inside its group.
+        let mut s = p.settings;
+        let groups = s["hooks"]["PostToolUse"].as_array_mut().unwrap();
+        let ours = groups[1]["hooks"].as_array_mut().unwrap();
+        ours.insert(0, h("2"));
+        ours.push(h("3"));
+        groups.push(json!({"matcher": "Read", "hooks": [h("4")]}));
+        groups.push(json!({"matcher": "Glob", "hooks": [h("5")]}));
+        let (back, _) = plan_disconnect(s, &p.record);
+        assert_eq!(post_tool_use_commands(&back), ["1", "2", "3", "4", "5"]);
     }
 
     #[test]
@@ -917,6 +1064,153 @@ mod tests {
         let _ = fs::remove_dir_all(p.settings.parent().unwrap().parent().unwrap());
     }
 
+    /// `temp_paths` with a settings file, and what the sequence tests ask of it.
+    fn temp_home(tag: &str, settings: &str) -> Paths {
+        let p = temp_paths(tag);
+        fs::create_dir_all(p.settings.parent().unwrap()).unwrap();
+        fs::write(&p.settings, settings).unwrap();
+        p
+    }
+
+    fn read(p: &Path) -> String {
+        fs::read_to_string(p).unwrap()
+    }
+
+    /// The copy from before Connect, and the one from before the last change if any.
+    fn backups(p: &Paths) -> (String, Option<String>) {
+        (
+            read(&backup_path_of(&p.settings)),
+            fs::read_to_string(last_path_of(&p.settings)).ok(),
+        )
+    }
+
+    /// Only the two named copies ever lie beside the settings.
+    fn clean_up(p: &Paths) {
+        let dir = p.settings.parent().unwrap();
+        for f in fs::read_dir(dir).unwrap() {
+            let name = f.unwrap().file_name().into_string().unwrap();
+            assert!(
+                ["settings.json", BACKUP_NAME, LAST_NAME].contains(&name.as_str()),
+                "{name}"
+            );
+        }
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    const MINE: &str = "{\"theme\": \"dark\",\n \"statusLine\": {\"type\": \"command\", \"command\": \"my-line\"}}";
+
+    #[test]
+    fn disconnect_never_writes_over_the_settings_from_before_connect() {
+        let p = temp_home("backup-disconnect", MINE);
+        let s = state_at(&p);
+        assert!(!s.backup_exists && !s.connect_replaces_backup);
+        assert_eq!(s.connect_backup_path, s.backup_path);
+
+        let s = connect_at(&p, Existing::Chain).unwrap();
+        assert!(s.backup_exists);
+        assert_eq!((s.last_backup_path, s.connect_backup_path), (None, None));
+        assert_eq!(backups(&p), (MINE.into(), None));
+
+        // Connect again while connected, with the other choice, changes nothing.
+        let connected = read(&p.settings);
+        connect_at(&p, Existing::Replace).unwrap();
+        assert_eq!(backups(&p), (MINE.into(), None));
+
+        let s = disconnect_at(&p, false).unwrap();
+        assert_eq!(backups(&p), (MINE.into(), Some(connected.clone())));
+        assert!(s.backup_exists && s.last_backup_path.is_some());
+
+        // A second Disconnect has nothing to change, so nothing to keep.
+        disconnect_at(&p, true).unwrap();
+        assert_eq!(backups(&p), (MINE.into(), Some(connected)));
+        clean_up(&p);
+    }
+
+    #[test]
+    fn an_edit_by_hand_while_connected_is_in_the_copy_from_before_the_last_change() {
+        let p = temp_home("backup-edit", MINE);
+        connect_at(&p, Existing::Chain).unwrap();
+        let edited = read(&p.settings).replacen("\"dark\"", "\"light\"", 1);
+        fs::write(&p.settings, &edited).unwrap();
+        disconnect_at(&p, false).unwrap();
+        assert_eq!(backups(&p), (MINE.into(), Some(edited)));
+        let now = read(&p.settings);
+        assert!(now.contains("light") && now.contains("my-line"));
+
+        // A new connection keeps the settings as they are at that Connect, as Settings
+        // says first, and the older copies do not pile up beside it.
+        let s = state_at(&p);
+        assert_eq!(s.connect_backup_path, s.backup_path);
+        assert!(s.connect_replaces_backup);
+        connect_at(&p, Existing::Chain).unwrap();
+        assert_eq!(backups(&p), (now, None));
+        clean_up(&p);
+    }
+
+    #[test]
+    fn completing_a_part_connection_leaves_the_copy_from_before_connect() {
+        let p = temp_home("backup-part", MINE);
+        connect_at(&p, Existing::Chain).unwrap();
+        // Another tool puts its own status line in ReviewGlass's place.
+        let mut m: Value = serde_json::from_str(&read(&p.settings)).unwrap();
+        m["statusLine"]["command"] = json!("another-line");
+        let part = m.to_string();
+        fs::write(&p.settings, &part).unwrap();
+        let s = state_at(&p);
+        assert!(s.connect_backup_path.unwrap().ends_with(LAST_NAME));
+        assert!(!s.connect_replaces_backup);
+
+        assert!(connect_at(&p, Existing::Chain).unwrap().connected);
+        assert_eq!(backups(&p), (MINE.into(), Some(part)));
+        disconnect_at(&p, false).unwrap();
+        assert_eq!(backups(&p).0, MINE);
+        assert!(read(&p.settings).contains("another-line"));
+        clean_up(&p);
+    }
+
+    #[test]
+    fn an_upgrade_that_uninstalls_first_keeps_the_copy_from_before_connect() {
+        let p = temp_home("backup-upgrade", MINE);
+        connect_at(&p, Existing::Chain).unwrap();
+        for at in [1_000, 2_000] {
+            remove_at(&p, at).unwrap();
+            assert_eq!(backups(&p).0, MINE);
+            assert!(restore_at(&p, at + 60).unwrap());
+            assert_eq!(backups(&p).0, MINE);
+        }
+        clean_up(&p);
+    }
+
+    #[test]
+    fn a_connected_file_an_older_version_left_as_the_backup_is_not_the_users_own() {
+        let p = temp_home("backup-old", MINE);
+        connect_at(&p, Existing::Chain).unwrap();
+        // The 0.2.0 uninstaller: the connected file over the backup, then the entries out.
+        let connected = read(&p.settings);
+        remove_at(&p, 1_000).unwrap();
+        fs::write(backup_path_of(&p.settings), &connected).unwrap();
+        fs::remove_file(last_path_of(&p.settings)).unwrap();
+        assert!(!state_at(&p).backup_exists);
+
+        // The new installer puts the connection back, and the user's settings with it.
+        let own = read(&p.settings);
+        assert!(!own.contains("reviewglass"));
+        assert!(restore_at(&p, 1_060).unwrap());
+        assert_eq!(backups(&p), (own, None));
+        assert!(state_at(&p).backup_exists);
+        clean_up(&p);
+    }
+
+    #[test]
+    fn a_hand_made_connection_has_no_copy_from_before_it() {
+        let hand = "{\"statusLine\": {\"type\": \"command\", \"command\": \"C:/x/reviewglass-statusline.exe\"}, \"a\": 1}";
+        let p = temp_home("backup-hand", hand);
+        let s = disconnect_at(&p, false).unwrap();
+        assert!(!s.backup_exists);
+        assert_eq!(read(&last_path_of(&p.settings)), hand);
+        clean_up(&p);
+    }
+
     #[test]
     fn connect_refuses_a_file_it_cannot_read_and_writes_nothing() {
         let p = temp_paths("junk");
@@ -961,8 +1255,16 @@ mod tests {
         assert!(!state_at(&p).connected);
         assert!(!p.reconnect.exists());
 
+        // An uninstall while disconnected takes an old marker away and keeps a fresh one.
+        connect_at(&p, Existing::Replace).unwrap();
+        remove_at(&p, 20_000).unwrap();
+        remove_at(&p, 20_060).unwrap();
+        assert!(p.reconnect.exists());
+        remove_at(&p, 20_000 + 7_200).unwrap();
+        assert!(!p.reconnect.exists());
+
         // A first install with no marker does nothing.
-        assert!(!restore_at(&p, 20_000).unwrap());
+        assert!(!restore_at(&p, 30_000).unwrap());
         let _ = fs::remove_dir_all(p.settings.parent().unwrap().parent().unwrap());
     }
 

@@ -1614,18 +1614,46 @@ mod tests {
         }
     }
 
+    /// Every byte is read, at every place in a word and in the tail of a crop whose
+    /// length is no multiple of a word. Nothing here is timed: a busy machine cannot
+    /// fail it. What the reading costs is `hashing_a_megabyte_crop`, below.
     #[test]
-    fn hashing_a_megabyte_crop_is_cheap() {
+    fn every_byte_of_a_crop_is_in_the_hash() {
+        for len in [1, 7, 8, 9, 64, 4096, 4099] {
+            let mut crop: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            let before = crop_hash(&crop);
+            for i in 0..len {
+                crop[i] ^= 1;
+                assert_ne!(crop_hash(&crop), before, "byte {i} of {len} went unread");
+                crop[i] ^= 1;
+            }
+        }
+        // A whole crop's size: its ends, and places a prime step apart.
+        let mut crop: Vec<u8> = (0..1_048_576u32).map(|i| (i % 251) as u8).collect();
+        let before = crop_hash(&crop);
+        let last = crop.len() - 1;
+        for i in (0..last).step_by(65_537).chain([last]) {
+            crop[i] ^= 1;
+            assert_ne!(crop_hash(&crop), before, "byte {i} went unread");
+            crop[i] ^= 1;
+        }
+    }
+
+    /// The hash runs on every frame, so it must stay cheap: a measurement to read, not a
+    /// check, because wall time on a shared machine says as much about the machine.
+    /// `cargo test --release --lib hashing_a_megabyte -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn hashing_a_megabyte_crop() {
         let crop: Vec<u8> = (0..1_048_576u32).map(|i| (i % 251) as u8).collect();
         let t0 = Instant::now();
         let mut acc = 0u64;
-        for _ in 0..10 {
+        for _ in 0..100 {
             acc ^= crop_hash(std::hint::black_box(&crop));
         }
-        let per = t0.elapsed() / 10;
+        let per = t0.elapsed() / 100;
         std::hint::black_box(acc);
-        // Generous for a debug build on a busy machine; the release build is ~10x faster.
-        assert!(per < Duration::from_millis(20), "{per:?} per megabyte");
+        println!("{per:?} per megabyte");
     }
 
     #[test]

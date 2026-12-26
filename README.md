@@ -97,6 +97,9 @@ Releases are published on [GitHub Releases](https://github.com/Sunrisesoftware-a
    `~/.claude/settings.json`, leaving everything else in it as it is. If you have a
    status line of your own, you choose whether it stays on screen (ReviewGlass runs it)
    or ReviewGlass's replaces it. **Disconnect** in the same place takes it all back.
+   The copy stays your settings from before Connect until you connect anew; what a later
+   change such as Disconnect found is kept beside it, as
+   `settings.json.bak-reviewglass-last`.
 
 **Starting with Windows** is off until you turn it on in **Settings > Start with
 Windows**. ReviewGlass then starts when you sign in, with only its dock and tray icon.
@@ -111,9 +114,22 @@ version and opens the releases page. A winget package will follow the first rele
 the notices of the third-party components inside them (`THIRD-PARTY-NOTICES.txt`).
 Settings > About opens both files.
 
-**Uninstalling:** Windows Settings > Apps. The uninstaller removes ReviewGlass's entries
-from your Claude Code settings, puts your own status line back, and removes the
-collectors and the Windows startup entry; `~/.reviewglass` keeps only its logs and the spool.
+**Uninstalling:** Windows Settings > Apps. If ReviewGlass is running, the uninstaller asks
+to close it first; Cancel there leaves everything as it was. It then removes ReviewGlass's
+entries from your Claude Code settings, puts your own status line back, and removes the
+collectors and the Windows startup entry. These stay, and are yours to delete:
+
+- `~/.reviewglass`: the logs, the spool, any recordings in `measurements`, and up to three
+  small records: `reconnect.json` and `autostart-restore.json`, with which an install
+  within the hour puts your connection and startup choice back, and `restarts.json`.
+- ReviewGlass's own settings in `%APPDATA%\app.sunrisesoftware.reviewglass`, its web views'
+  data in `%LOCALAPPDATA%\app.sunrisesoftware.reviewglass`, and the registry key
+  `HKEY_CURRENT_USER\Software\Sunrise Software Oy\ReviewGlass`. **Delete the application
+  data** in the uninstaller removes these three. If the settings stay, a later install uses
+  them and does not open Settings by itself again.
+- The copies of your Claude Code settings beside `~/.claude/settings.json`, the pictures you
+  saved in `Pictures\ReviewGlass`, and, if you gave Explain a key, the key in Windows
+  Credential Manager (`ReviewGlass/explain-remote`; Settings > Explain removes it too).
 
 ## Building from source
 
@@ -203,8 +219,10 @@ So you can tell ReviewGlass's processes from everything else in Task Manager:
 | `msedgewebview2.exe`, usually 5–9 | The app's windows' web views | Other apps use WebView2 too; ReviewGlass's have `app.sunrisesoftware.reviewglass` in their command line, and the first of them has `reviewglass.exe` as its parent |
 | `reviewglass-statusline.exe`, `reviewglass-hook.exe` | The collectors Claude Code runs | Live for milliseconds per run, from `~/.reviewglass/bin` |
 
-The app's identifier is `app.sunrisesoftware.reviewglass`: its web views' data is in
-`%LOCALAPPDATA%\app.sunrisesoftware.reviewglass`, everything else under `~/.reviewglass`.
+The app's identifier is `app.sunrisesoftware.reviewglass`: its settings are in
+`%APPDATA%\app.sunrisesoftware.reviewglass`, its web views' data in
+`%LOCALAPPDATA%\app.sunrisesoftware.reviewglass`, and its logs, spool and collectors under
+`~/.reviewglass`.
 
 If ReviewGlass stops responding and the tray icon no longer answers either, the Start
 Menu entry **Stop ReviewGlass** ends it: `taskkill /IM reviewglass.exe /F /T`, the app

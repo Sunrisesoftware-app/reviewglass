@@ -213,11 +213,12 @@ const integration = {
     { name: "reviewglass-hook.exe", installed: false, shipped: true, current: false },
   ],
   bin_dir: "C:/Users/me/.reviewglass/bin", backup_path: "C:/Users/me/.claude/settings.json.bak-reviewglass",
-  backup_exists: false, connected: false,
+  backup_exists: false, last_backup_path: null, connect_backup_path: "C:/Users/me/.claude/settings.json.bak-reviewglass",
+  connect_replaces_backup: false, connected: false,
 };
 const connected = {
   ...integration, status_line: { kind: "ours" }, chained: true, remembered_status_line: "bash ~/.claude/statusline.sh",
-  hook: true, connected: true, backup_exists: true, collectors: integration.collectors.map((c) => ({ ...c, installed: true, current: true })),
+  hook: true, connected: true, backup_exists: true, connect_backup_path: null, collectors: integration.collectors.map((c) => ({ ...c, installed: true, current: true })),
 };
 
 const stale = { ...connected, collectors: connected.collectors.map((c) => ({ ...c, current: false })) };

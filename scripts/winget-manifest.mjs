@@ -7,12 +7,18 @@
 // The installer URL is the release asset's public address, which exists once the draft
 // is published under the tag v<version>.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ID = "SunriseSoftware.ReviewGlass";
 const REPO = "https://github.com/Sunrisesoftware-app/reviewglass";
 const MANIFEST_VERSION = "1.6.0";
+// winget finds an installed ReviewGlass by the name and the publisher in Settings > Apps,
+// which the installer takes from tauri.conf.json: read here, the two cannot differ.
+const CONF = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+const NAME = CONF.productName;
+const PUBLISHER = CONF.bundle.publisher;
+if (!NAME || !PUBLISHER) throw new Error("tauri.conf.json: productName and bundle.publisher are needed");
 
 function arg(name) {
   const i = process.argv.indexOf(`--${name}`);
@@ -39,7 +45,7 @@ export function manifests({ version, sha256, date }) {
     [`${ID}.locale.en-US.yaml`]:
       head("defaultLocale") +
       `PackageIdentifier: ${ID}\nPackageVersion: ${version}\nPackageLocale: en-US\n` +
-      `Publisher: Sunrise Software Oy\nPackageName: ReviewGlass\nPackageUrl: ${REPO}\n` +
+      `Publisher: ${PUBLISHER}\nPackageName: ${NAME}\nPackageUrl: ${REPO}\n` +
       `License: Apache-2.0\nLicenseUrl: ${REPO}/blob/main/LICENSE\n` +
       `ShortDescription: A magnifier and live diff for Claude Code on Windows.\n` +
       `Description: |-\n  A magnifier that reads a Claude Code pane at a size you can follow, a dock with every\n  running session and the account's quota, and a live diff of what the agent just\n  changed. Independent project; not made by Anthropic. ReviewGlass never checks for\n  updates itself: winget upgrade or the GitHub releases page bring a new version.\n` +
