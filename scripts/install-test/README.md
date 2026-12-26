@@ -1,5 +1,13 @@
 # The install test
 
+> **The rule: nothing here acts on a real machine, except the sandbox.** The scenarios stop
+> ReviewGlass, uninstall it and clear profiles. Every function that does, or that looks for
+> a real process, begins with `Assert-Allowed` (`lib.ps1`). It throws unless the Windows user
+> is the sandbox's own, `WDAGUtilityAccount`. The one exception is the self-test: it may
+> change files whose resolved paths are under its own temp folder, and nothing else: no
+> process, program, registry or environment. A new function follows the rule, or
+> `-SelfTest` fails.
+
 Installs, upgrades and uninstalls ReviewGlass on a clean Windows 11 (Windows Sandbox, a
 throwaway Windows in a window), checks what should be there after each step, and writes a
 report. This PC's own ReviewGlass, Claude Code settings and registry are not touched.
@@ -100,7 +108,7 @@ Exit codes: 0 passed, 1 a check failed, 2 the test could not begin, 3 it did not
 ## Changing it
 
 `lib.ps1` holds the expectations and everything else that can run anywhere.
-`in-sandbox.ps1` holds the scenarios and refuses to run outside the sandbox. `pretend.ps1`
+`in-sandbox.ps1` holds the scenarios. `pretend.ps1`
 is a pretend machine that `-SelfTest` runs every scenario against, whole and broken in
 chosen ways. Run `-SelfTest` in both `pwsh` and `powershell`, because the sandbox only has
 Windows PowerShell 5.1. Keep the scripts in ASCII for the same reason.

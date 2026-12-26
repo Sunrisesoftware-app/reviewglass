@@ -21,6 +21,43 @@ $script:RG = @{
     HookMatcher = 'Edit|Write|MultiEdit|NotebookEdit'
 }
 
+# ---- the guard ---------------------------------------------------------------------
+
+# Set by selftest.ps1 alone, to its own temp folder, while it runs the pretend machine.
+$script:PretendRoot = $null
+
+# Windows' own answer, not the environment's, which anyone can set.
+function Test-InSandbox { ([Security.Principal.WindowsIdentity]::GetCurrent().Name -split '\\')[-1] -eq 'WDAGUtilityAccount' }
+
+# The one check in front of everything that stops, starts, installs, deletes or writes, and
+# in front of looking for real processes. In the sandbox everything is allowed. Anywhere
+# else nothing is, except changing files whose resolved paths are all under the self-test's
+# temp folder. No path given means it is for the sandbox alone: running a program, a
+# process, the registry, the environment.
+function Assert-Allowed([string]$What, [string[]]$Path = @()) {
+    if (Test-InSandbox) { return }
+    $no = "REFUSED: $What. This runs in Windows Sandbox only"
+    if ([string]::IsNullOrEmpty($script:PretendRoot)) { throw "$no." }
+    if ($Path.Count -eq 0) { throw "$no, also in the self-test." }
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    $root = [IO.Path]::GetFullPath($script:PretendRoot).TrimEnd('\')
+    if ([IO.Path]::GetDirectoryName($root) -ne $temp -or [IO.Path]::GetFileName($root) -notmatch '^rg-install-selftest-\d+$') { throw "${no}: $root is not the self-test's folder." }
+    $looked = @{}
+    foreach ($one in $Path) {
+        if ([string]::IsNullOrEmpty($one) -or -not [IO.Path]::IsPathRooted($one)) { throw "${no}: '$one' is not a full path." }
+        $full = [IO.Path]::GetFullPath($one).TrimEnd('\')
+        if ($full -ne $root -and -not $full.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw "${no}: $full is outside $root." }
+        # A junction or a symbolic link on the way would lead out of it.
+        for ($at = $full; $at.Length -ge $root.Length -and -not $looked.ContainsKey($at); $at = [IO.Path]::GetDirectoryName($at)) {
+            $looked[$at] = $true
+            # Asked of the link itself, so one that points nowhere is seen too.
+            try { $is = [IO.File]::GetAttributes($at) }
+            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
+            if ($is -band [IO.FileAttributes]::ReparsePoint) { throw "${no}: $at is a link." }
+        }
+    }
+}
+
 # ---- versions and names ------------------------------------------------------------
 
 function Get-InstallerVersion([string]$Path) {

@@ -3,6 +3,10 @@
 # folder, and ReviewGlass a few functions that do to files what its code reads as doing.
 # A case can break one behaviour, and must then fail exactly the steps that watch it.
 #
+# What it changes goes through Assert-Allowed as well (lib.ps1): files under the
+# self-test's own temp folder and nothing else. The functions it replaces refuse to run
+# here, so one forgotten below stops the self-test instead of touching this machine.
+#
 # Dot-sourced: these definitions must stand after in-sandbox.ps1's own.
 
 . (Join-Path $PSScriptRoot 'in-sandbox.ps1') -LoadOnly
@@ -64,6 +68,7 @@ function Invoke-Program([string]$Exe, [string]$Arguments, [int]$TimeoutS) {
 }
 
 function Start-Pretend([bool]$SignIn) {
+    Assert-Allowed 'change the pretend machine' @($P.Values)
     if ($Fake.Running.Count) { if ($Fake.Break -eq 'second') { $Fake.Running += 999 }; return }
     $v = Get-ExeVersion "$($P.Install)\reviewglass.exe"
     $Fake.Pid++; $Fake.Running = @($Fake.Pid); $Fake.Drawer = $false
@@ -124,6 +129,7 @@ function Send-WizardStep($Window, $Step) {
 # ---- ReviewGlass, pretended ---------------------------------------------------------------------
 
 function Install-Pretend([string]$Version) {
+    Assert-Allowed 'change the pretend machine' @($P.Values)
     $Fake.Running = @()
     $files = @('reviewglass.exe', 'uninstall.exe') + $RG.Collectors
     if ((Compare-AppVersion $Version '0.2.0') -gt 0 -and $Fake.Break -ne 'licences') { $files += 'LICENSE', 'THIRD-PARTY-NOTICES.md' }
@@ -148,6 +154,7 @@ function Install-Pretend([string]$Version) {
 }
 
 function Uninstall-Pretend {
+    Assert-Allowed 'change the pretend machine' @($P.Values)
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $run = Get-RegValue $RG.RunKey $RG.Product
     if ($run) { Write-Text $P.Restore (ConvertTo-Json @{ at = $now; command = $run; this_copy = $true }); Remove-RegValue $RG.RunKey $RG.Product }
@@ -178,6 +185,7 @@ function Get-PretendState {
 }
 
 function Connect-Pretend([string]$Existing) {
+    Assert-Allowed 'change the pretend machine' @($P.Values)
     New-Item -ItemType Directory -Force $P.Bin | Out-Null
     foreach ($c in $RG.Collectors) { Copy-Item -LiteralPath "$($P.Install)\$c" -Destination $P.Bin -Force }
     $t = Read-Text $P.Settings; $j = Read-JsonText $t; $bin = $P.Bin.Replace('\', '/')
@@ -203,6 +211,7 @@ function Remove-PretendKey($Object, [string]$Name) {
 }
 
 function Disconnect-Pretend {
+    Assert-Allowed 'change the pretend machine' @($P.Values)
     $t = Read-Text $P.Settings; $j = Read-JsonText $t; $rec = Read-JsonText (Read-Text $P.Record)
     Write-Text $P.Backup $t
     if ($rec.previous_status_line) { $j.statusLine = $rec.previous_status_line } else { $j = Remove-PretendKey $j 'statusLine' }
@@ -259,8 +268,7 @@ function Invoke-Collector([string]$Exe, [string]$InputText) {
 
 # Run every scenario against a new pretend machine under $Dir; the report as read back.
 function Invoke-Pretend($Case, [string]$Dir, [string]$Out) {
-    # The scenarios clear profiles. They get this one or none.
-    if (-not $Dir.StartsWith([IO.Path]::GetTempPath(), 'OrdinalIgnoreCase')) { throw "not a temp folder: $Dir" }
+    Assert-Allowed 'make a pretend machine' $Dir, $Out
     New-Item -ItemType Directory -Force $Dir, $Out, "$Dir\in" | Out-Null
     $script:Fake = @{ Reg = @{}; Running = @(); Pid = 100; Drawer = $false; Wizard = (New-Object System.Collections.ArrayList); Web = $Case.Web; Break = $Case.Break; Setup = $null; UninstallFirst = $false }
     $script:InDir = $PSScriptRoot; $script:OutDir = $Out; $script:StartedBy = 'Explorer'

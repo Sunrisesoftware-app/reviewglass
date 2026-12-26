@@ -8,6 +8,10 @@
 # The functions under "the machine" are the only ones that touch it. selftest.ps1 loads
 # this file with -LoadOnly, replaces them with a pretend machine in a temp folder, and
 # runs every scenario against that.
+#
+# -LoadOnly gives nobody a way round: every function here that stops, starts, installs,
+# deletes or writes anything, or looks for a real process, begins with Assert-Allowed
+# (lib.ps1), which throws outside the sandbox. selftest.ps1 fails if one does not.
 
 param(
     [string]$InDir = 'C:\rg-test\in',
@@ -16,11 +20,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $LoadOnly -and $env:USERNAME -ne 'WDAGUtilityAccount') {
+. (Join-Path $PSScriptRoot 'lib.ps1')
+if (-not $LoadOnly -and -not (Test-InSandbox)) {
     Write-Host 'This script installs, uninstalls and clears profiles. It runs in Windows Sandbox only: use run.ps1.'
     exit 4
 }
-. (Join-Path $PSScriptRoot 'lib.ps1')
 
 $Port = 9222
 $StartedBy = 'Explorer'
@@ -46,6 +50,7 @@ function Get-RegChild([string]$Key) {
 }
 
 function Set-RegValue([string]$Key, [string]$Name, $Value) {
+    Assert-Allowed "write HKCU\$Key"
     $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($Key)
     try {
         if ($Value -is [byte[]]) { $k.SetValue($Name, $Value, 'Binary') } else { $k.SetValue($Name, $Value, 'String') }
@@ -53,14 +58,16 @@ function Set-RegValue([string]$Key, [string]$Name, $Value) {
 }
 
 function Remove-RegValue([string]$Key, [string]$Name) {
+    Assert-Allowed "delete $Name from HKCU\$Key"
     $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Key, $true)
     if ($null -ne $k) { try { $k.DeleteValue($Name, $false) } finally { $k.Dispose() } }
 }
 
-function Remove-RegTree([string]$Key) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($Key, $false) }
+function Remove-RegTree([string]$Key) { Assert-Allowed "delete HKCU\$Key"; [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($Key, $false) }
 
 # Run a program to its end; its exit code. The handle is taken first, or the code is lost.
 function Invoke-Program([string]$Exe, [string]$Arguments, [int]$TimeoutS) {
+    Assert-Allowed "run $Exe $Arguments"
     $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
     $null = $p.Handle
     if (-not $p.WaitForExit($TimeoutS * 1000)) { $p.Kill(); throw "$Exe $Arguments did not end in $TimeoutS s" }
@@ -68,19 +75,20 @@ function Invoke-Program([string]$Exe, [string]$Arguments, [int]$TimeoutS) {
 }
 
 # As a double click, a Start Menu click or Explorer does it: Explorer is the parent.
-function Open-ShellItem([string]$Path) { Start-Process explorer.exe -ArgumentList "`"$Path`"" }
+function Open-ShellItem([string]$Path) { Assert-Allowed "open $Path"; Start-Process explorer.exe -ArgumentList "`"$Path`"" }
 
 # The same entry, with this script's own environment.
-function Open-FromHere([string]$Path) { Start-Process -FilePath $Path }
+function Open-FromHere([string]$Path) { Assert-Allowed "open $Path"; Start-Process -FilePath $Path }
 
 # As the Run key is run: the command line exactly as it stands in the registry.
-function Start-CommandLine([string]$Command) { [void](New-Object -ComObject WScript.Shell).Run($Command, 1, $false) }
+function Start-CommandLine([string]$Command) { Assert-Allowed "run $Command"; [void](New-Object -ComObject WScript.Shell).Run($Command, 1, $false) }
 
-function Get-AppProcess { @(Get-CimInstance Win32_Process -Filter "Name='$($RG.Exe)'" | ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Path = $_.ExecutablePath } }) }
+function Get-AppProcess { Assert-Allowed 'look for ReviewGlass''s processes'; @(Get-CimInstance Win32_Process -Filter "Name='$($RG.Exe)'" | ForEach-Object { [pscustomobject]@{ Id = $_.ProcessId; Path = $_.ExecutablePath } }) }
 
-function Get-AppWebView { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape($RG.Identifier) } | ForEach-Object { $_.ProcessId }) }
+function Get-AppWebView { Assert-Allowed 'look for ReviewGlass''s web views'; @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape($RG.Identifier) } | ForEach-Object { $_.ProcessId }) }
 
 function Get-InstallerProcess {
+    Assert-Allowed 'look for the installer''s processes'
     @(Get-Process | Where-Object { $_.ProcessName -match '^(ReviewGlass_.*-setup|uninstall|Au_|Un|Un_.?)$' } | ForEach-Object { $_.Id })
 }
 
@@ -92,9 +100,9 @@ function Get-LinkInfo([string]$Path) {
 
 function Get-ExeVersion([string]$Path) { (Get-Item -LiteralPath $Path).VersionInfo.ProductVersion }
 
-function Invoke-AppCommand([string]$Command, $Arguments) { Invoke-CdpCommand $Port $Command $Arguments }
+function Invoke-AppCommand([string]$Command, $Arguments) { Assert-Allowed "send $Command to a running ReviewGlass"; Invoke-CdpCommand $Port $Command $Arguments }
 
-function Invoke-Collector([string]$Exe, [string]$InputText) { Invoke-WithInput $Exe '' $InputText }
+function Invoke-Collector([string]$Exe, [string]$InputText) { Assert-Allowed "run $Exe"; Invoke-WithInput $Exe '' $InputText }
 
 function Get-WebView2Fact {
     $pv = @()
@@ -109,6 +117,7 @@ function Get-WebView2Fact {
 # The way round MicrosoftEdge/WebView2Feedback#5697: say in the registry, where Tauri's
 # installer looks, that the runtime the image already holds is there, and tell its loader.
 function Register-WebView2([string]$Folder) {
+    Assert-Allowed 'register WebView2 in the registry and the environment'
     $key = "HKLM:\SOFTWARE\WOW6432Node\$($RG.WebView2Client)"
     New-Item -Path $key -Force | Out-Null
     Set-ItemProperty -LiteralPath $key -Name 'pv' -Value (Split-Path $Folder -Leaf)
@@ -118,17 +127,20 @@ function Register-WebView2([string]$Folder) {
 
 # The user's own environment, which Explorer takes up and hands to what it starts.
 function Enable-RemoteDebugging {
+    Assert-Allowed 'set an environment variable of the user'
     $v = "--remote-debugging-port=$Port --remote-allow-origins=*"
     [Environment]::SetEnvironmentVariable('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', $v, 'User')
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $v
 }
 
 function Get-InstallerWindow {
+    Assert-Allowed 'read the installer''s windows'
     if (-not ('RgInstallTest.Win' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'windows.cs'))) }
     [RgInstallTest.Win]::Of([int[]]@(Get-InstallerProcess))
 }
 
 function Send-WizardStep($Window, $Step) {
+    Assert-Allowed 'press a button of the installer'
     if ($Step.Check) { [RgInstallTest.Win]::SetCheck($Step.Uncheck.Handle, $false); [RgInstallTest.Win]::SetCheck($Step.Check.Handle, $true) }
     [RgInstallTest.Win]::Press($Window.Handle, $Step.Button.Id, $Step.Button.Handle)
 }
@@ -171,8 +183,17 @@ function New-PathTable([string]$UserHome, [string]$Local, [string]$Roaming) {
 function Read-Text([string]$Path) { if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { $null } }
 function Read-Line([string]$Path) { if (Test-Path -LiteralPath $Path) { @(Get-Content -LiteralPath $Path) } else { @() } }
 function Write-Text([string]$Path, [string]$Text) {
+    Assert-Allowed "write $Path" $Path
     New-Item -ItemType Directory -Force (Split-Path $Path) | Out-Null
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
+}
+function Remove-Tree([string]$Path) {
+    Assert-Allowed "delete $Path" $Path
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+}
+function Save-Step {
+    Assert-Allowed 'write the report' $OutDir
+    Save-Report $script:Report $OutDir
 }
 function Get-Name([string]$Dir) { @(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }
 function Get-Relative([string]$Dir) {
@@ -203,17 +224,18 @@ function Step([string]$Id, [string]$Title, [string]$Basis, [string]$Ref, [string
         $observed = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
     }
     Add-Result $script:Report $Id $Title $status $Basis $Expected $observed $Ref $why $clock.Elapsed.TotalSeconds
-    Save-Report $script:Report $OutDir
+    Save-Step
     Write-Host ("{0,-6} {1,-5} {2}" -f $status.ToUpper(), $Id, $Title)
 }
 
 function Skip([string]$Id, [string]$Title, [string]$Why) {
     Add-Result $script:Report $Id $Title 'skip' 'known' '' '' '' $Why
-    Save-Report $script:Report $OutDir
+    Save-Step
     Write-Host ("{0,-6} {1,-5} {2}: {3}" -f 'SKIP', $Id, $Title, $Why)
 }
 
 function Save-Evidence([string]$Name) {
+    Assert-Allowed 'save the evidence' $OutDir
     $dir = Join-Path $OutDir "evidence\$Name"
     New-Item -ItemType Directory -Force $dir | Out-Null
     foreach ($f in $P.Stall, $P.Panic, $P.Record, $P.Reconnect, $P.Restore, $P.Settings, $P.Backup, $P.Config) {
@@ -233,11 +255,12 @@ function Save-Evidence([string]$Name) {
 
 # ---- driving ReviewGlass -----------------------------------------------------------------------------
 
-function Install-Silent([string]$Path) { Invoke-Program $Path '/S' 600 }
+function Install-Silent([string]$Path) { Assert-Allowed "install $Path" (@($Path) + @($P.Values)); Invoke-Program $Path '/S' 600 }
 
 # The uninstall command Windows has, with the silent switch winget and Settings would add.
 # NSIS copies itself to the temp folder and returns at once, so the end is waited for.
 function Uninstall-Silent {
+    Assert-Allowed 'uninstall ReviewGlass' @($P.Values)
     $entry = Get-RegTable $RG.UninstallKey
     if ($null -eq $entry) { throw 'there is no uninstall entry' }
     $u = Split-CommandLine $entry['UninstallString']
@@ -259,6 +282,7 @@ function Get-StartCount { (Get-LastStart (Read-Line $P.Stall)).Starts }
 
 # Start it from its Start Menu entry, and wait for its page and its line in the stall log.
 function Start-App {
+    Assert-Allowed 'start ReviewGlass' @($P.Values)
     $before = Get-StartCount
     Open-ShellItem "$($P.Menu)\ReviewGlass.lnk"
     if (-not (Wait-Until { @(Get-AppProcess).Count -gt 0 } 60)) { throw 'no reviewglass.exe 60 s after its Start Menu entry was opened' }
@@ -273,6 +297,7 @@ function Start-App {
 }
 
 function Stop-App {
+    Assert-Allowed 'stop ReviewGlass' @($P.Values)
     Open-ShellItem "$($P.Menu)\Stop ReviewGlass.lnk"
     if (-not (Wait-Until { @(Get-AppProcess).Count -eq 0 -and @(Get-AppWebView).Count -eq 0 } 30)) {
         throw "still there after 30 s: $(@(Get-AppProcess).Count) reviewglass.exe, $(@(Get-AppWebView).Count) web views"
@@ -281,10 +306,11 @@ function Stop-App {
 
 # Between scenarios: a machine that never had ReviewGlass.
 function Reset-Profile {
+    Assert-Allowed 'clear the profile' @($P.Values)
     if (@(Get-AppProcess).Count) { Stop-App }
     if ($null -ne (Get-RegTable $RG.UninstallKey)) { [void](Uninstall-Silent) }
     foreach ($d in $P.Claude, $P.Data, $P.Web, (Split-Path $P.Config)) {
-        [void](Wait-Until { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue; -not (Test-Path -LiteralPath $d) } 20)
+        [void](Wait-Until { Remove-Tree $d; -not (Test-Path -LiteralPath $d) } 20)
         if (Test-Path -LiteralPath $d) { throw "could not clear $d" }
     }
     Remove-RegTree $RG.InstallKey
@@ -294,6 +320,7 @@ function Reset-Profile {
 
 # Press an installer (and the uninstaller it may bring up) through, page by page.
 function Invoke-Wizard([string]$Path, [string]$Choice, [int]$TimeoutS = 420) {
+    Assert-Allowed "run $Path" (@($Path) + @($P.Values))
     Open-ShellItem $Path
     if (-not (Wait-Until { @(Get-InstallerProcess).Count -gt 0 } 60)) { throw 'the installer did not start' }
     $pages = New-Object System.Collections.ArrayList
@@ -392,6 +419,7 @@ function Test-Uninstall([string]$S, [string]$UserSettings) {
 # ---- the scenarios -----------------------------------------------------------------------------------------
 
 function Invoke-ScenarioG {
+    Assert-Allowed 'save the installer''s icon' $OutDir
     $file = Join-Path $P.Work $Job.installer
     Step 'G.hash' 'The installer is the one that was staged' 'known' 'SHA256SUMS.txt, or the hash run.ps1 took of a local build' $Job.sha256 {
         $script:Fact = Get-InstallerFact $file; Seen ($Fact.Sha256 -eq $Job.sha256) $Fact.Sha256
@@ -687,13 +715,14 @@ function Invoke-Scenario([string]$Id, [string]$Title, [scriptblock]$Body) {
 }
 
 function Invoke-AllScenario {
+    Assert-Allowed 'run the scenarios' (@($OutDir) + @($P.Values))
     $script:Report = New-Report @{
         version = $Job.version; from = [string]$Job.fromVersion; installer = $Job.installer; source = $Job.source
         windows = [Environment]::OSVersion.Version.ToString(); user = $env:USERNAME
         elevated = [string]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
         network = [string]$Job.network
     }
-    Save-Report $Report $OutDir
+    Save-Step
     Enable-RemoteDebugging
     Invoke-Scenario 'G' 'The installer file' { Invoke-ScenarioG }
     $script:Installed = $false
@@ -712,7 +741,7 @@ function Invoke-AllScenario {
         } else { Skip 'E' 'Upgrades' 'no older installer was given (run.ps1 -From v0.1.0)' }
     } else { Skip 'A-F' 'Every other scenario' 'ReviewGlass could not be installed' }
     $Report.finished = $true
-    Save-Report $Report $OutDir
+    Save-Step
 }
 
 if ($LoadOnly) { return }

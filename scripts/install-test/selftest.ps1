@@ -1,7 +1,9 @@
-# The install test tested, without a sandbox: run.ps1 -SelfTest. Three parts:
+# The install test tested, without a sandbox: run.ps1 -SelfTest. Four parts:
 #   1. the pure parts in lib.ps1, one by one;
 #   2. the CDP client against a small WebSocket server of our own on localhost;
-#   3. every scenario of in-sandbox.ps1 against a pretend machine: a temp folder for the
+#   3. the guard: outside the sandbox every function that could stop, start, delete or write
+#      refuses, tried on bait in a temp folder;
+#   4. every scenario of in-sandbox.ps1 against a pretend machine: a temp folder for the
 #      profile, a table for the registry, and a few lines that behave as ReviewGlass's
 #      code reads. It proves the test's own steps run and can fail; it says nothing about
 #      ReviewGlass.
@@ -124,7 +126,7 @@ try {
     Check 'windows.cs compiles in Windows PowerShell and finds no window of no process' ($r.Output -eq '0') $r.Output
 
     # Outside the sandbox the scenarios refuse to start.
-    if ($env:USERNAME -ne 'WDAGUtilityAccount') {
+    if (-not (Test-InSandbox)) {
         $r = Invoke-WithInput 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\in-sandbox.ps1`" -InDir `"$Temp\none`" -OutDir `"$Temp\none`"" '' 60
         Check 'in-sandbox.ps1 refuses to run here' ($r.ExitCode -eq 4 -and -not (Test-Path "$Temp\none")) $r.ExitCode
     }
@@ -195,8 +197,119 @@ try {
     $expr = New-CdpCommand 'autostart_set' @{ on = $true }
     Check 'the expression names the command and its arguments' ($expr -match 'invoke\("autostart_set",\{"on":true\}\)') $expr
 
-    # ---- 3. the scenarios on a pretend machine --------------------------------------------------
+    # ---- 3. the guard ------------------------------------------------------------------------------
+    # First by reading: whatever can change or watch the real machine starts with the check.
+    # Only then by calling, with bait paths: a call that got past it would leave a mark in a
+    # temp folder. What would act on the real machine even so is not called at all when the
+    # reading has found a fault.
+    $danger = '^(Start-Process|Stop-Process|Remove-Item|Copy-Item|Move-Item|New-Item|Set-Item|Set-ItemProperty|Set-Content|Add-Content|Out-File|Get-Process|Get-CimInstance|Stop-Computer|Invoke-Item|Invoke-WithInput|Invoke-CdpCommand|Save-Report|Write-TextAtomic|explorer\.exe|taskkill(\.exe)?|shutdown\.exe|cmd(\.exe)?|reg(\.exe)?)$'
+    $member = '^(WriteAllText|WriteAllBytes|Delete|Kill|SetValue|DeleteValue|DeleteSubKeyTree|DeleteSubKey|CreateSubKey|SetEnvironmentVariable|Run|Press|SetCheck|Of|Save|Start)$'
+    $guarded = @(); $unguarded = @()
+    foreach ($f in 'in-sandbox.ps1', 'pretend.ps1') {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $f), [ref]$null, [ref]$null)
+        foreach ($fn in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+            $calls = @($fn.Body.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and [string]$n.GetCommandName() -match $danger }, $true)) +
+                @($fn.Body.FindAll({ param($n) $n -is [Management.Automation.Language.InvokeMemberExpressionAst] -and [string]$n.Member -match $member }, $true))
+            $first = @($fn.Body.EndBlock.Statements)[0]
+            $checks = $null -ne $first -and $first.Extent.Text -match '^Assert-Allowed '
+            if ($checks) { $guarded += $fn.Name } elseif ($calls.Count) { $unguarded += "$f $($fn.Name)" }
+        }
+    }
+    Check 'every function that can change the machine begins with Assert-Allowed' ($unguarded.Count -eq 0) ($unguarded -join ', ')
+    $mustBe = 'Set-RegValue', 'Remove-RegValue', 'Remove-RegTree', 'Invoke-Program', 'Open-ShellItem', 'Open-FromHere', 'Start-CommandLine', 'Get-AppProcess', 'Get-AppWebView',
+        'Get-InstallerProcess', 'Get-InstallerWindow', 'Send-WizardStep', 'Register-WebView2', 'Enable-RemoteDebugging', 'Invoke-AppCommand', 'Invoke-Collector', 'Install-Silent',
+        'Uninstall-Silent', 'Start-App', 'Stop-App', 'Reset-Profile', 'Invoke-Wizard', 'Write-Text', 'Remove-Tree', 'Save-Evidence', 'Save-Step', 'Invoke-AllScenario'
+    $lost = @($mustBe | Where-Object { $guarded -notcontains $_ })
+    Check 'the functions known to be dangerous are all guarded' ($lost.Count -eq 0) ($lost -join ', ')
+
+    if (Test-InSandbox) { Write-Host 'In the sandbox everything is allowed: the refusals are not tried.' }
+    elseif ($unguarded.Count -eq 0 -and $lost.Count -eq 0) {
+        # Outside the self-test's folder, as a real profile is.
+        $bait = Join-Path ([IO.Path]::GetTempPath()) "rg-install-bait-$PID"
+        try {
+            $baitP = & { . (Join-Path $PSScriptRoot 'in-sandbox.ps1') -LoadOnly; New-PathTable "$bait\home" "$bait\home\AppData\Local" "$bait\home\AppData\Roaming" }
+            foreach ($d in $baitP.Claude, $baitP.Bin, $baitP.Web, $baitP.Menu, $baitP.Work) { New-Item -ItemType Directory -Force $d | Out-Null }
+            [IO.File]::WriteAllText($baitP.Settings, 'the user''s own')
+            $mark = "$bait\mark.cmd"; [IO.File]::WriteAllText($mark, "@echo ran> `"$bait\ran.txt`"")
+            Copy-Item $mark "$($baitP.Menu)\Stop ReviewGlass.lnk.cmd"
+            # Every name, and each file's time and text. Not a folder's time: Windows updates that late.
+            $look = { @(Get-ChildItem $bait -Recurse -Force | ForEach-Object { if ($_.PSIsContainer) { $_.FullName } else { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $([IO.File]::ReadAllText($_.FullName))" } }) -join "`n" }
+            $before = & $look
+            $calls = [ordered]@{
+                'Set-RegValue' = { Set-RegValue 'Software\rg-install-selftest-bait' 'x' 'y' }
+                'Remove-RegValue' = { Remove-RegValue 'Software\rg-install-selftest-bait' 'x' }
+                'Remove-RegTree' = { Remove-RegTree 'Software\rg-install-selftest-bait' }
+                'Invoke-Program' = { Invoke-Program $mark '/S' 5 }
+                'Open-ShellItem' = { Open-ShellItem $mark }
+                'Open-FromHere' = { Open-FromHere $mark }
+                'Start-CommandLine' = { Start-CommandLine "`"$mark`"" }
+                'Get-AppProcess' = { Get-AppProcess }
+                'Get-AppWebView' = { Get-AppWebView }
+                'Get-InstallerProcess' = { Get-InstallerProcess }
+                'Get-InstallerWindow' = { Get-InstallerWindow }
+                'Send-WizardStep' = { Send-WizardStep $null $null }
+                'Register-WebView2' = { Register-WebView2 'C:\none\1.2.3.4' }
+                'Enable-RemoteDebugging' = { Enable-RemoteDebugging }
+                'Invoke-AppCommand' = { Invoke-AppCommand 'glass_state' $null }
+                'Invoke-Collector' = { Invoke-Collector $mark '' }
+                'Install-Silent' = { Install-Silent $mark }
+                'Uninstall-Silent' = { Uninstall-Silent }
+                'Start-App' = { Start-App }
+                'Stop-App' = { Stop-App }
+                'Reset-Profile' = { Reset-Profile }
+                'Invoke-Wizard' = { Invoke-Wizard $mark 'in-place' }
+                'Write-Text' = { Write-Text $P.Settings 'changed' }
+                'Remove-Tree' = { Remove-Tree $P.Claude }
+                'Save-Evidence' = { Save-Evidence 'x' }
+                'Save-Step' = { Save-Step }
+                'Invoke-AllScenario' = { Invoke-AllScenario }
+            }
+            Check 'every dangerous function is tried' (@($mustBe | Where-Object { -not $calls.Contains($_) }).Count -eq 0)
+            # Loaded as anyone could load it, with no pretend root and then with a good one.
+            foreach ($root in $null, $Temp) {
+                $script:PretendRoot = $root
+                $through = & {
+                    . (Join-Path $PSScriptRoot 'in-sandbox.ps1') -LoadOnly -OutDir "$bait\out"
+                    # lib.ps1, loaded again, has cleared it.
+                    $script:PretendRoot = $root
+                    $P = $baitP; $Report = New-Report @{}; $Job = [pscustomobject]@{ installer = 'x' }
+                    foreach ($name in $calls.Keys) {
+                        $said = 'nothing'
+                        try { [void](& $calls[$name]) } catch { $said = $_.Exception.Message }
+                        if ($said -notlike 'REFUSED: *') { "$name said: $said" }
+                    }
+                }
+                Check "outside the sandbox, pretend root '$root': every dangerous function refuses" (@($through).Count -eq 0) (@($through) -join ' || ')
+                Check "outside the sandbox, pretend root '$root': the bait is untouched" ((& $look) -ceq $before) "$before
+--- now ---
+$(& $look)"
+                Check "outside the sandbox, pretend root '$root': no registry key was made" ($null -eq [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\rg-install-selftest-bait'))
+            }
+            # The check itself, with a good root.
+            $script:PretendRoot = $Temp
+            $said = { param($Path) try { Assert-Allowed 'x' $Path; '' } catch { $_.Exception.Message } }
+            Check 'a path under the root is allowed' ((& $said "$Temp\a\b") -eq '')
+            Check 'a path that climbs out is refused' ((& $said "$Temp\..\rg-install-bait-$PID\home") -match 'is outside')
+            Check 'a neighbour with the same beginning is refused' ((& $said "$Temp-2\a") -match 'is outside')
+            Check 'one bad path among good ones is refused' ((& $said @("$Temp\a", $env:USERPROFILE)) -match 'is outside')
+            Check 'a relative path is refused' ((& $said 'a\b') -match 'not a full path')
+            Check 'an empty path is refused' ((& $said @("$Temp\a", '')) -match 'not a full path')
+            New-Item -ItemType Junction -Path "$Temp\way-out" -Target "$bait\home" | Out-Null
+            Check 'a junction that leads out is refused' ((& $said "$Temp\way-out\.claude") -match 'is a link')
+            [IO.Directory]::Delete("$Temp\way-out")
+            foreach ($wrongRoot in $env:USERPROFILE, [IO.Path]::GetTempPath(), "$Temp\deeper", 'C:\', "$bait\home") {
+                $script:PretendRoot = $wrongRoot
+                Check "a pretend root of $wrongRoot is refused" ((& $said "$wrongRoot\x") -match 'not the self-test')
+            }
+            # The name in the environment can be set by anyone.
+            $script:PretendRoot = $null; $name = $env:USERNAME
+            try { $env:USERNAME = 'WDAGUtilityAccount'; Check 'a borrowed user name opens nothing' ((& $said "$Temp\a") -like 'REFUSED: *') } finally { $env:USERNAME = $name }
+        } finally { $script:PretendRoot = $null; Remove-Item -LiteralPath $bait -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    # ---- 4. the scenarios on a pretend machine --------------------------------------------------
     . (Join-Path $PSScriptRoot 'pretend.ps1')
+    $script:PretendRoot = $Temp
     foreach ($case in Get-PretendCase) {
         $out = Join-Path $Temp "out-$($case.Name)"
         $r = Invoke-Pretend $case (Join-Path $Temp $case.Name) $out
@@ -211,7 +324,7 @@ try {
         }
         if ($env:RG_SELFTEST_KEEP) { Copy-Item $out $env:RG_SELFTEST_KEEP -Recurse -Force }
     }
-} finally { Remove-Item -LiteralPath $Temp -Recurse -Force -ErrorAction SilentlyContinue }
+} finally { $script:PretendRoot = $null; Remove-Item -LiteralPath $Temp -Recurse -Force -ErrorAction SilentlyContinue }
 
 Write-Host "self-test: $script:Good passed, $script:Bad failed (PowerShell $($PSVersionTable.PSVersion))"
 exit $(if ($script:Bad) { 1 } else { 0 })
