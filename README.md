@@ -97,6 +97,9 @@ Releases are published on [GitHub Releases](https://github.com/Sunrisesoftware-a
    `~/.claude/settings.json`, leaving everything else in it as it is. If you have a
    status line of your own, you choose whether it stays on screen (ReviewGlass runs it)
    or ReviewGlass's replaces it. **Disconnect** in the same place takes it all back.
+   The copy stays your settings from before Connect until you connect anew; what a later
+   change such as Disconnect found is kept beside it, as
+   `settings.json.bak-reviewglass-last`.
 
 **Starting with Windows** is off until you turn it on in **Settings > Start with
 Windows**. ReviewGlass then starts when you sign in, with only its dock and tray icon.

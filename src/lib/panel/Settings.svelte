@@ -291,6 +291,9 @@
     bin_dir: string | null;
     backup_path: string | null;
     backup_exists: boolean;
+    last_backup_path: string | null;
+    connect_backup_path: string | null;
+    connect_replaces_backup: boolean;
     connected: boolean;
   };
   let integ = $state<Integration | null>(null);
@@ -464,8 +467,12 @@
           <p><b>Connect will:</b></p>
           <ol>
             <li>copy the two programs into <code>{integ.bin_dir}</code>;</li>
-            {#if integ.settings === "ok"}
-              <li>keep your settings as they are now in <code>{integ.backup_path}</code>;</li>
+            {#if integ.connect_backup_path}
+              <li>
+                keep your settings as they are now in <code>{integ.connect_backup_path}</code>{integ.connect_replaces_backup
+                  ? ", in place of the earlier copy there"
+                  : ""};
+              </li>
             {/if}
             <li>
               add ReviewGlass's status line and after-edit hook to
@@ -507,7 +514,8 @@
         <p class="help">
           Disconnect removes exactly ReviewGlass's entries and puts back a status line of
           your own; the programs stay until ReviewGlass is uninstalled.
-          {#if integ.backup_exists}Your settings before the last change are in <code>{integ.backup_path}</code>.{/if}
+          {#if integ.backup_exists}Your settings from before Connect are in <code>{integ.backup_path}</code>.{/if}
+          {#if integ.last_backup_path}Your settings from before ReviewGlass's last change are in <code>{integ.last_backup_path}</code>.{/if}
         </p>
       {/if}
       {#if integDone}
