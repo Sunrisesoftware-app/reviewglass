@@ -131,9 +131,9 @@ collector replaced it in `settings.json` on 11.9.2026.
   publishes the draft.
 - **Session 14 (25-26.12.2026), v0.2.0, an overnight session towards daily use**: the mark
   (adr.rg.043), Start with Windows (adr.rg.039), the housekeeping list (adr.rg.040; 003 and
-  033 amended), an audit for hangs, recovery and changing screens (adr.rg.041, 042,
-  proposed), one look for every window (adr.rg.044, proposed). The owner's look is still to
-  come; what was seen on the release build is in the CHANGELOG's live checks.
+  033 amended), an audit for hangs, recovery and changing screens (adr.rg.041, 042),
+  one look for every window (adr.rg.044). The owner accepted all three on 26.12.2026 with
+  the build in use; what was seen on the release build is in the CHANGELOG's live checks.
 
 ## Layout
 

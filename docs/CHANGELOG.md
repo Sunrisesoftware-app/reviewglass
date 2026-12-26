@@ -30,10 +30,10 @@ section for whether it since was.
 |---|---|---|
 | `adr.rg.039` | Start with Windows: a toggle off by default, kept in the user's Run key and nowhere else | accepted |
 | `adr.rg.040` | Still from the dock keeps what the glass showed, and a still stays the same still until it is resumed | accepted |
-| `adr.rg.041` | Windows stay where the user left them when the screens change, and the dock grows with the scaling | proposed |
-| `adr.rg.042` | ReviewGlass recovers by itself: a dead page, a lost browser process, an ended capture | proposed |
+| `adr.rg.041` | Windows stay where the user left them when the screens change, and the dock grows with the scaling | accepted 26.12.2026 |
+| `adr.rg.042` | ReviewGlass recovers by itself: a dead page, a lost browser process, an ended capture | accepted 26.12.2026 |
 | `adr.rg.043` | The product has its own mark | accepted |
-| `adr.rg.044` | One look for every window, following the Windows theme | proposed, until the owner has seen it |
+| `adr.rg.044` | One look for every window, following the Windows theme | accepted 26.12.2026 |
 | `adr.rg.033` | Amended: a second window of the Claude app in front releases the lock | not measured on a real one |
 | `adr.rg.003` | Amended: `claude -p` is a surface of its own, `print` | |
 
@@ -156,7 +156,7 @@ reports without failing a build.
 
 The colours' meanings in the diff are unchanged (yellow, green, red, 23.11.2026).
 
-**Decision:** `adr.rg.044`, proposed until the owner has seen it. Two things look
+**Decision:** `adr.rg.044`, built as a proposal and accepted by the owner on 26.12.2026. Two things look
 different at once: the bars follow the light or dark theme, and the halo stands still.
 
 **Not verified:** the harness cannot show the real windows: placement, transparency,
@@ -192,7 +192,8 @@ Until now each of these could leave a window dead or out of reach until the next
   "too large" with its size and line counts, and a locked session window's column is
   looked for among 60 elements at most.
 
-**Decisions:** `adr.rg.041` and `adr.rg.042`, both proposed.
+**Decisions:** `adr.rg.041` and `adr.rg.042`, built as proposals and accepted by the owner on
+26.12.2026.
 
 **Measured:** the rules and the geometry (100, 125, 150 and 200 %) by unit tests.
 

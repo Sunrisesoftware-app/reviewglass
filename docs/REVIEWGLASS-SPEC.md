@@ -20,10 +20,11 @@ the source of truth.
 
 One overnight session (2026-12-25 to 26) on the owner's brief that the tool go into daily
 use, and the packaging steps built after v0.5 was written. Eight decisions
-(`adr.rg.037`-`044`), two amended (`adr.rg.003`, `adr.rg.033`). `041`, `042` and `044` are
-proposed: built, and waiting to be observed. Items 2 to 9 were checked by unit tests, by
-rendered pages and by eye on the drawings; none is claimed here as observed on a running
-release build.
+(`adr.rg.037`-`044`), two amended (`adr.rg.003`, `adr.rg.033`). `041`, `042` and `044` were
+built as proposals and accepted by the owner on 2026-12-26, with the 0.2.0 build in use.
+Items 2 to 9 were checked by unit tests, by rendered pages and by eye on the drawings; what
+was then observed on the running release build, and what was not, is in the CHANGELOG's
+live checks of the same date.
 
 1. **P7's steps 1 to 4 are built** (`adr.rg.037`, `adr.rg.038`): one version with an About,
    Connect and Disconnect in Settings, the NSIS installer, and the release workflow. The
@@ -1135,7 +1136,7 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
 
 ---
 
-### 6.4 The look (`adr.rg.044`, proposed)
+### 6.4 The look (`adr.rg.044`)
 
 - **One source:** `src/lib/theme.css` holds the colours for light and dark, the type scale,
   the control sizes and the focus ring, and every window takes them from there. The
@@ -1333,7 +1334,7 @@ rather than quietly dropped, and it should not stand in the README unexamined.
 | The app restarts itself in a loop | Windows flash up for ever, or a dead app looks alive | At most three self-restarts in 30 minutes, counted in a file that outlives the process; then the tray and a notification say that the windows have stopped (`adr.rg.042`). Unit tested; no process was killed on a running app |
 | The dock's window is subclassed to hear of a changed screen | A fault there is a fault in the dock's own messages | tao passes on neither message, so there was no smaller way. The hook only signals, and the work is done later (`adr.rg.041`). Not yet observed with a real monitor change |
 | The Claude app's second window is not what was assumed | A lock stays while the glass reads another window | The rule needs a window with a caption and no owner; none was open to measure. If a popped-out one is different, the behaviour is what it was before (`adr.rg.033`, amended) |
-| The new look is wrong to the eye that uses it | The tool is worse where it was calm | The bars follow the theme and the halo stands still; contrast is measured, the look is not. `adr.rg.044` stays proposed until the owner has seen it |
+| The new look is wrong to the eye that uses it | The tool is worse where it was calm | The bars follow the theme and the halo stands still; contrast is measured, the look is not. The owner accepted `adr.rg.044` on 2026-12-26 with the build in use; the dark theme in the real windows is still to be looked at |
 | The name is shared with unrelated products | A visitor finds someone else | Accepted (D4): the description and tagline say "for Claude Code"; the research is kept |
 | Scope creep into an IDE | Project never ships | Non-goals in 2.2 are binding |
 
