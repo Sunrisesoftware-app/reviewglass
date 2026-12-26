@@ -304,7 +304,8 @@ pub fn plan_connect(
 }
 
 /// Remove exactly ReviewGlass's entries and put the user's own status line back.
-/// Returns the settings and whether anything changed.
+/// Returns the settings and whether anything changed. Keys go by `shift_remove`:
+/// `Map::remove` moves the last key into the gap, and the user's order with it.
 pub fn plan_disconnect(
     mut settings: Map<String, Value>,
     record: &Record,
@@ -313,7 +314,7 @@ pub fn plan_disconnect(
     if status_line_state(&settings) == StatusLineState::Ours {
         match &record.previous_status_line {
             Some(prev) => settings.insert("statusLine".into(), prev.clone()),
-            None => settings.remove("statusLine"),
+            None => settings.shift_remove("statusLine"),
         };
         changed = true;
     }
@@ -341,12 +342,12 @@ pub fn plan_disconnect(
             empty_ptu = groups.is_empty();
         }
         if empty_ptu {
-            hooks.remove("PostToolUse");
+            hooks.shift_remove("PostToolUse");
         }
         empty_hooks = hooks.is_empty();
     }
     if empty_hooks {
-        settings.remove("hooks");
+        settings.shift_remove("hooks");
     }
     (settings, changed)
 }
@@ -760,6 +761,79 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(inner, ["b", "a"]);
+    }
+
+    /// Two JSON objects compare equal whatever their keys' order; their text does not.
+    fn text(m: &Map<String, Value>) -> String {
+        String::from_utf8(pretty(m)).unwrap()
+    }
+
+    #[test]
+    fn disconnect_keeps_the_order_of_the_users_keys() {
+        // Keys from before Connect, and keys, events and hooks added after it.
+        let before = obj(json!({"zeta": 1, "alpha": {"b": 2, "a": 1}, "theme": "dark"}));
+        let mut s = plan_connect(before, &bin(), Existing::Chain, &Record::default()).settings;
+        for k in ["model", "env", "language"] {
+            s.insert(k.into(), json!(k));
+        }
+        let hooks = s["hooks"].as_object_mut().unwrap();
+        for k in ["Stop", "PreToolUse", "Notification"] {
+            hooks.insert(
+                k.into(),
+                json!([{"hooks": [{"type": "command", "command": k}]}]),
+            );
+        }
+        let (back, _) = plan_disconnect(s, &Record::default());
+        let keys = |m: &Map<String, Value>| m.keys().cloned().collect::<Vec<_>>().join(" ");
+        assert_eq!(keys(&back), "zeta alpha theme hooks model env language");
+        assert_eq!(
+            keys(back["hooks"].as_object().unwrap()),
+            "Stop PreToolUse Notification"
+        );
+
+        // ReviewGlass's entries first, between and last, with nothing left under `hooks`.
+        let line = json!({"type": "command", "command": "C:/x/reviewglass-statusline.exe"});
+        let hook = json!({"PostToolUse": [{"hooks": [{"type": "command", "command": "C:/x/reviewglass-hook.exe"}]}]});
+        for at in 0..=4 {
+            let mut m = Map::new();
+            for (i, k) in ["d", "a", "c", "b"].iter().enumerate() {
+                if i == at {
+                    m.insert("statusLine".into(), line.clone());
+                    m.insert("hooks".into(), hook.clone());
+                }
+                m.insert((*k).into(), json!(i));
+            }
+            if at == 4 {
+                m.insert("hooks".into(), hook.clone());
+                m.insert("statusLine".into(), line.clone());
+            }
+            assert_eq!(keys(&plan_disconnect(m, &Record::default()).0), "d a c b");
+        }
+    }
+
+    #[test]
+    fn disconnect_keeps_the_order_of_the_users_hooks_and_of_a_restored_status_line() {
+        let mine = json!({"type": "command", "command": "mine", "padding": 0});
+        let h = |c: &str| json!({"type": "command", "command": c});
+        let user = obj(json!({"b": 1, "statusLine": mine, "a": 2, "hooks": {
+            "Stop": [{"hooks": [h("s")]}],
+            "PostToolUse": [{"matcher": "Bash", "hooks": [h("1")]}],
+            "PreToolUse": [{"hooks": [h("p")]}]
+        }, "c": 3}));
+        let p = plan_connect(user.clone(), &bin(), Existing::Chain, &Record::default());
+        let (back, _) = plan_disconnect(p.settings.clone(), &p.record);
+        assert_eq!(text(&back), text(&user));
+
+        // The user adds groups after ReviewGlass's and hooks around it inside its group.
+        let mut s = p.settings;
+        let groups = s["hooks"]["PostToolUse"].as_array_mut().unwrap();
+        let ours = groups[1]["hooks"].as_array_mut().unwrap();
+        ours.insert(0, h("2"));
+        ours.push(h("3"));
+        groups.push(json!({"matcher": "Read", "hooks": [h("4")]}));
+        groups.push(json!({"matcher": "Glob", "hooks": [h("5")]}));
+        let (back, _) = plan_disconnect(s, &p.record);
+        assert_eq!(post_tool_use_commands(&back), ["1", "2", "3", "4", "5"]);
     }
 
     #[test]
