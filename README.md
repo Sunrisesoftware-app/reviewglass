@@ -107,6 +107,10 @@ the Start with Windows choice stay.
 ReviewGlass never checks for updates itself (ADR-0037); Settings > About shows your
 version and opens the releases page. A winget package will follow the first release.
 
+**What is in the package:** the app, its two collectors, the licence (`LICENSE.txt`) and
+the notices of the third-party components inside them (`THIRD-PARTY-NOTICES.txt`).
+Settings > About opens both files.
+
 **Uninstalling:** Windows Settings > Apps. The uninstaller removes ReviewGlass's entries
 from your Claude Code settings, puts your own status line back, and removes the
 collectors and the Windows startup entry; `~/.reviewglass` keeps only its logs and the spool.
@@ -271,4 +275,6 @@ kept in the ADRs and a change that crosses one needs a new decision.
 
 ## License
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+Apache-2.0. See [`LICENSE`](LICENSE). The components ReviewGlass is built from, with their
+licence texts, are in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt). After a
+dependency change, `pnpm notices` writes it again; `pnpm check` and CI say when it is due.

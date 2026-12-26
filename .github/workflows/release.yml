@@ -51,6 +51,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The same gates as CI: a release is never less checked than a push.
       - run: pnpm check
+      # Whose code is in the pages is known only from a build of them.
+      - run: pnpm notices:check
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml

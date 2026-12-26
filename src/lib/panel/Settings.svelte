@@ -263,6 +263,15 @@
       aboutError = e instanceof Error ? e.message : String(e);
     }
   }
+  /** The package's own files: Rust knows where they are, the page only says which. */
+  async function openLicence(which: "own" | "third-party") {
+    aboutError = null;
+    try {
+      await invoke("about_open_licence", { which });
+    } catch (e) {
+      aboutError = e instanceof Error ? e.message : String(e);
+    }
+  }
 
   // The Claude Code integration (adr.rg.038): the one place ReviewGlass writes into the
   // user's Claude Code settings, only on Connect, after showing what will change.
@@ -838,6 +847,11 @@
     <div class="actions">
       <button class="rg-button" onclick={() => void openReleases()} title={about?.releases_url ?? ""}>Open the releases page</button>
     </div>
+    <p class="help licences">
+      <span>Licences:</span>
+      <button class="rg-link" onclick={() => void openLicence("own")} title="ReviewGlass's own licence, in your text editor">ReviewGlass (Apache-2.0)</button>
+      <button class="rg-link" onclick={() => void openLicence("third-party")} title="The components ReviewGlass contains and their licence texts, in your text editor">Third-party licences</button>
+    </p>
     {#if aboutError}
       <p class="bad">{aboutError}</p>
     {/if}
@@ -1042,6 +1056,12 @@
   .about b {
     display: block;
     font-size: var(--text-title);
+  }
+  .licences {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--s3);
   }
   .mark {
     width: 56px;

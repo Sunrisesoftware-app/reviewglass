@@ -8,8 +8,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
-    "check": "node scripts/check-version.mjs && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "check": "node scripts/check-version.mjs && node scripts/notices.mjs --check && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "version:set": "node scripts/check-version.mjs",
+    "notices": "node scripts/notices.mjs",
+    "notices:check": "node scripts/notices.mjs --check --build",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri"
   },
