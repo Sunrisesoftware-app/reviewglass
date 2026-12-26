@@ -405,6 +405,23 @@ monitor. The owner's own state (glass off, Follow, drawer tab) was put back afte
 - `claude -p` and a terminal `claude` session (no CLI session was started tonight), so
   the collector's prune of the five old spool records has not been seen either.
 
+### Landing (26.12.2026)
+
+- **main** is `5a6cb96`: the session's branch fast-forwarded onto it, not rebased or
+  squashed, so the hashes cited above are the ones on main. CI on windows-latest passed on
+  the same commit first (PR #43, 5 min 50 s).
+- **Atlas:** the model carries 44 decisions (Atlas #815, worker `d4124916`), `docs/adr/` is
+  rendered from it, the spec is artifact `REVIEWGLASS-SPEC` version 6 (98 295 bytes, the
+  repository copy's size), and the status is put.
+- **v0.2.0:** the tag on `5a6cb96` ran the release workflow and made a DRAFT release:
+  `ReviewGlass_0.2.0_x64-setup.exe` (2 484 516 bytes, SHA-256 `1d5fc68e...1a49`, checked
+  by download), `SHA256SUMS.txt`, `winget-manifests-0.2.0.zip`. Not published; the
+  installer has not been run. The v0.1.0 draft is still there, unpublished.
+- **The shortcut's exe** is rebuilt from main `5a6cb96`: two warm launches read over CDP
+  (build `0.2.0 5a6cb96`, config loaded, 4 of 4 webviews watched), then started through
+  the Desktop shortcut by Explorer and left running. Start with Windows is off: the
+  owner's switch.
+
 ## Between sessions, 23.12.2026, SvelteKit 3 and Tauri 2.13: the ten open advisories
 
 **Why:** ten Dependabot alerts were left on 23.11.2026: nine waited for SvelteKit 3 and
