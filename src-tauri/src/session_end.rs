@@ -38,7 +38,15 @@ mod imp {
         // wParam is TRUE when the session really ends (FALSE: the shutdown was
         // cancelled, and nothing has been done that needs undoing).
         if msg == WM_ENDSESSION && wparam.0 != 0 {
-            crate::stall::note("quit", "by=windows-session-end");
+            // The same message closes the app for an installer or uninstaller: Windows'
+            // Restart Manager sends it with ENDSESSION_CLOSEAPP (0x1) in lParam. Say which,
+            // or an upgrade reads in the log as Windows shutting down.
+            let by = if lparam.0 as usize & 0x1 != 0 {
+                "by=restart-manager (an installer or uninstaller closing the app)"
+            } else {
+                "by=windows-session-end"
+            };
+            crate::stall::note("quit", by);
             crate::begin_shutdown();
             std::process::exit(0);
         }
