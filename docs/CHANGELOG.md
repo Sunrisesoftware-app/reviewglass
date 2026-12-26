@@ -4,6 +4,364 @@ Newest first. One entry per session; a session that ships several distinct thing
 sub-entries. What changed and *why*, with what was measured, so a later reader can tell
 a decision from a habit.
 
+## Session 14, 25-26.12.2026, the night in short
+
+**The owner's brief** (evening of 25.12.2026): take ReviewGlass to a level where it can go
+into daily use, overnight. The app still wore Tauri's logo. Decided before leaving:
+- the work lands on main and the shortcut's exe is rebuilt for the morning;
+- live tests on the release build are allowed overnight;
+- besides the mark and the look, the scope is Start with Windows (off by default), the
+  housekeeping list of 4.10.2026, version 0.2.0 with a draft release, and decisions
+  entered into the Atlas model without asking.
+
+**How it was made:** an orchestrating session directed parallel engineer agents, each in
+its own git worktree, and merged their work into one branch. An independent agent then
+read all the Rust changes, and its findings were fixed.
+
+**How to read "checked" below:** the entries were written before the release build was
+run. What they call measured is unit tests, benches and pages rendered in headless Edge.
+Nothing in them has been observed on a running release build. That comes in the last
+section of this block.
+
+**Decisions** (Atlas model; `docs/adr/` is rendered from it):
+
+| Id | Decision | State |
+|---|---|---|
+| `adr.rg.039` | Start with Windows: a toggle off by default, kept in the user's Run key and nowhere else | accepted |
+| `adr.rg.040` | Still from the dock keeps what the glass showed, and a still stays the same still until it is resumed | accepted |
+| `adr.rg.041` | Windows stay where the user left them when the screens change, and the dock grows with the scaling | proposed |
+| `adr.rg.042` | ReviewGlass recovers by itself: a dead page, a lost browser process, an ended capture | proposed |
+| `adr.rg.043` | The product has its own mark | accepted |
+| `adr.rg.044` | One look for every window, following the Windows theme | proposed, until the owner has seen it |
+| `adr.rg.033` | Amended: a second window of the Claude app in front releases the lock | not measured on a real one |
+| `adr.rg.003` | Amended: `claude -p` is a surface of its own, `print` | |
+
+## Session 14, 26.12.2026, version 0.2.0
+
+**Why:** the night changes what the app looks like and how it survives, and v0.1.0 was
+never published: it stayed a draft.
+
+**What** (`20171ee`): `package.json`, `tauri.conf.json`, `Cargo.toml` and `Cargo.lock` say
+0.2.0. `check-version.mjs` passes.
+
+## Session 14, 26.12.2026, an independent review of the Rust changes, and seven fixes
+
+**Why:** the night's Rust work came from several hands and was merged in hours. One
+reader who had written none of it read all of it.
+
+**Fixed by the reviewer:**
+- **A quit could start a capture** (`70b699b`). A glass poll still queued after the quit
+  could start one, in the middle of creating its graphics device as the process exits.
+- **Opening the drawer could move the dock to another corner** (`66ae600`). The night's
+  own scaling change (`b906cc9`) caused it. At 150 % on 1920x1080 the default drawer is
+  taller than the screen holds. Cut to the work area its centre is exactly the middle,
+  and the snap read that as the top (or the left) and stored it. A centre on the middle,
+  to a pixel, now keeps the corner the dock had.
+- **An open drawer dragged to a screen with another scaling changed size** (`31e9a57`).
+  From 200 % to 100 % the old screen's least width made it twice as wide, and the page's
+  report stored that as the user's size. The limits and the remembered size are now set
+  for the new screen first, and nothing is stored.
+
+**Fixed after the review:**
+- **The chained status line's timeout test raced the machine** (`75619a1`) and failed
+  twice under load. It now proves the stop without reading a clock. The collector's own
+  1.5 s limit is unchanged.
+- **A corrupt event file was retried on every diff pass for an hour** (`09b2118`), 20 ms
+  each time. One that still does not parse a minute after it was written is passed over.
+- **The glass could lose its home** (`5d6c318`). Moved aside because its monitor was away,
+  the first move by Fit or a pane lock was stored as the user's place. Away from home
+  only a drag is stored now.
+- **Self-restarts had no budget that outlived the process** (`db8c631`). A browser process
+  lost in the first two minutes left a dead dock for good; one that died every few
+  minutes restarted the app for ever. Now: at most three self-restarts in 30 minutes,
+  counted in `~/.reviewglass/restarts.json`. Past that the stall log has a line, and the
+  tray's tooltip and a notification say that the windows have stopped and how to start
+  again.
+
+**Not verified:** none of the seven on a release build.
+
+## Session 14, 25.12.2026, the README's pictures show the app as it is now
+
+**Why:** the README's picture is drawn, not captured (the glass excludes itself from
+capture), and it still showed the old bars.
+
+**What:**
+- `docs/media/hero.html` draws the bar, the tab, the dock strip and the frame from the
+  pages' own sizes, tokens and icons, checked against the UI harness's pictures
+  (`76ecaa0`). `social-preview.png` carries the mark. GitHub takes that one by hand only,
+  so its upload is the owner's.
+- New: `drawer-diff.png`, the app's own Diff tab rendered with invented data by the same
+  script, and shown in the README (`eb6d67f`).
+- The README no longer says what P7 made untrue: the build makes no MSI, the installer
+  creates Stop ReviewGlass, and the drawer has no window of its own.
+
+## Session 14, 25.12.2026, Sessions and Settings finished
+
+**Why:** the first pass gave every window one look. These two tabs still had tables that
+shifted as figures arrived, and a page of settings with no way around it.
+
+**Sessions** (`d0c3437`):
+- Fixed columns, so no title and no figure moves another. A row has two lines; a cut
+  title is told in full by a tooltip.
+- The whole row is the target. "All sessions" is a row of its own.
+- A share says whether it is of cost or of tokens. A high quota has an icon beside it,
+  not colour alone. A reset more than a day away is told in days.
+- The dock's strip and the tab take their figures' wording from one module
+  (`src/lib/panel/quota.ts`).
+
+**Settings** (`6d6a508`):
+- Sections in this order: Claude Code, Start with Windows, Glass (with its shortcut),
+  Quota alerts, Explain, Measurements (folded), About (with the mark). A row of names at
+  the top jumps to each and stays in sight.
+- The Claude Code connection is said in words: connected, partly, not connected, or held
+  back by the user's own settings.
+- The dock keeps its "RG": the mark did not read there while the glass is off.
+
+**Menus** (`c3ad637`) say what the buttons say: Still, Follow, Open the drawer, Hide the
+glass.
+
+**The harness** (`875cd09`) now renders both tabs in every state. It also checks that the
+diff's yellow rows are exactly the fixture's latest lines, in Hunks, File and New, and that
+an event moves no field, as it already did for buttons.
+
+**Not verified:** not seen by the owner, not seen in the app.
+
+## Session 14, 25.12.2026, one look for every window, and a harness that shows it
+
+**Why:** each window had its own colours, sizes and symbols, the bars were dark whatever
+the Windows theme, and several texts were hard to read in a tool made for reading.
+Nobody could see a page's every state without the running app.
+
+**The harness** (`36c3a90`, `fee3eb1`): `scripts/ui-harness/` serves the built pages with
+Tauri's calls answered by a mock, and headless Edge draws each state in light and dark at
+100 % and 150 %. An audit measures what is painted: text size, contrast, hit targets,
+names, clipping, the keyboard, movement that never ends. It is not in the bundle, and it
+reports without failing a build.
+
+**What it found, and what changed:**
+
+| Where | Before | Now | Commit |
+|---|---|---|---|
+| All windows | their own colours and sizes | `theme.css`: light and dark tokens, no text under 13 px, a focus ring, line icons | `5135d49` |
+| Bar buttons | answered the pointer only | answer the keyboard too | `5135d49` |
+| Diff | line numbers 2.1-3.8:1; the lit view button 2.6:1 in dark | readable; the header and the colour key stay while the code scrolls; empty states named | `cf363e7` |
+| Dock at 150 % | the drawer and quit buttons outside the window | inside; no figure moves what is beside it; "60 min" is an hour | `3a9b070` |
+| Dock and diff window at 200 % | the quit and close buttons could fall outside | inside: the paddings give way first | `fc55fa8` |
+| Glass's bar | a lock or a column reading wrapped it and changed the picture's height | one row at 900 px; the pane's name has a place of its own | `a2df322` |
+| Glass's tab | buttons 20 px high | 27 px | `a2df322` |
+| Halo | breathed all day; 2.3:1 on white | stands still, with a dark line beside the orange | `c6e2749` |
+| Frame | yellow alone, 1.5:1 on white | a dark line beside it | `c6e2749` |
+| Tray | named Ctrl+Alt+G and Ctrl+Alt+L whatever was set | the shortcuts as configured, read at the start | `c21ca43` |
+
+The colours' meanings in the diff are unchanged (yellow, green, red, 23.11.2026).
+
+**Decision:** `adr.rg.044`, proposed until the owner has seen it. Two things look
+different at once: the bars follow the light or dark theme, and the halo stands still.
+
+**Not verified:** the harness cannot show the real windows: placement, transparency,
+click-through and WebView2's own drawing need the release build.
+
+## Session 14, 25-26.12.2026, days of uptime
+
+**Why:** a tool in daily use runs for days, through crashes, sleep and unplugged screens.
+Until now each of these could leave a window dead or out of reach until the next start.
+
+- **A page whose web process died is loaded again** (`520af77`). wry handles this on macOS
+  only, so on Windows a crashed page stayed a blank window. A dead page, or one hung for
+  10 s, is reloaded, at most three times a minute. A lost browser process closes every
+  webview, so the app restarts itself (the budget is in the review entry above). A still
+  keeps its picture through a reload. Each step is a `webview` line in the stall log.
+- **A capture starts off the main thread** (`e0f7b5f`). The start held the main thread for
+  80-100 ms each time the glass was switched on or changed monitor, and without end if the
+  graphics driver hung. It has a thread of its own now. One that does not answer in 5 s is
+  said on the glass and in the stall log.
+- **A mistyped setting costs that setting** (`1a9d572`). One value of the wrong type used
+  to reset every setting. The names of the fields dropped go to the stall log, never their
+  values.
+- **The windows stay reachable when the screens change** (`28fc4ae`): a monitor unplugged,
+  a new resolution or scaling, a moved taskbar. Once the screens have been quiet for 0.9 s
+  the dock takes its corner. The glass and a free diff window move only if the user's place
+  cannot be reached, to the nearest place where they are whole, never resized. That place
+  is not stored, so when the monitor comes back, so do they.
+- **The dock and the diff window grow with the scaling** (`b906cc9`). Their sizes were
+  physical pixels, so at 200 % the buttons were half the size to the eye. Sizes are logical
+  now. At 100 % every number is what it was. Elsewhere a drawer size stored before this
+  opens larger, never larger than fits.
+- **Two unbounded reads have caps** (`dba4a4b`): a tracked file's diff over 512 KB is named
+  "too large" with its size and line counts, and a locked session window's column is
+  looked for among 60 elements at most.
+
+**Decisions:** `adr.rg.041` and `adr.rg.042`, both proposed.
+
+**Measured:** the rules and the geometry (100, 125, 150 and 200 %) by unit tests.
+
+**Not verified:** no web process was killed, no screen changed and no scaling set on a
+running app, and the capture's start was not timed on a release build.
+
+## Session 14, 25.12.2026, the session reads: nothing old, nothing twice
+
+**Why:** every status line record ever written stayed in `~/.reviewglass/spool/sessions`,
+and the usage loop opened and parsed each one every two seconds. Every live transcript's
+last 256 KB was read as often, changed or not.
+
+**What:**
+- The reader skips a record whose file was last written more than ten minutes ago, by the
+  time in the directory listing (`640427b`).
+- The status line collector removes records older than a day, after its line is out, at
+  most 50 a run. Both collectors remove the half-written files a killed run leaves.
+- What a transcript's tail said is kept by path, time and length, so an unchanged one
+  costs one metadata call (`04c1a93`).
+
+**Measured** (release profile without LTO, a temporary spool with 500 old records, 5 live
+ones and 5 live 1 MB transcripts; median of 30 passes):
+
+| | Before | After `640427b` | After `04c1a93` |
+|---|---|---|---|
+| One pass | 19-22 ms | 1.6-1.7 ms | 0.7-1.1 ms |
+| The first pass, files not yet opened | 1360-1440 ms | 30-32 ms | |
+
+The prune adds 0.06-0.07 ms to a status line with 20 records, and 4.5-5.4 ms to the first
+run on 500 old ones.
+
+**Left as it is:** every pass still lists all the folders under `~/.claude/projects`: 626
+on the owner's machine, 24-27 ms of a 37-49 ms pass, about 2 % of a core. The proposed
+fix, a directory watch with a slow full scan as the safety net, needs a live check.
+
+## Session 14, 25.12.2026, an audit for hangs, leaks and slow growth
+
+**Why:** the hang of 23.11.2026 was unexplained, and an app in daily use cannot have one.
+The code was read for what could stop the main thread, grow, or lose a window.
+
+**Found and fixed:**
+- **The Diff tab could freeze every window** (`33bc731`). The diff loop held the list's
+  locks while it ran git, five processes a path, and at the start a path for every file
+  edited in the last hour. The tab's two commands waited for those locks on the main
+  thread. Measured under that night's load: 20 git calls took 14.6 s, about 3.6 s a path.
+  - Now no lock is held across git, and both commands run off the main thread.
+  - A git call has 30 s. Git takes no `index.lock` (`GIT_OPTIONAL_LOCKS=0`) and starts no
+    file-system monitor.
+  - A session's uncommitted changes are diffed again only when something changed.
+  - Two cuts inside a letter such as "ä" that would have ended the app are gone.
+- **The arrow keys' lock was held while the Claude app was read** (`b8e498a`), the shape of
+  the hang of 8.10.2026.
+- **A restarted Claude app could go unrecognised** (`e50f1e2`): Windows reuses process ids,
+  and a remembered answer stood for ever. It stands for 30 s now.
+- **A start could poll at the full rate behind a hidden glass** (`24ea9ba`; the stall log
+  of 23.11.2026 shows 1370 polls a minute). Every start begins hidden before any page can
+  ask.
+- **Two saves at once could reset every setting** (`24ea9ba`): they shared a temporary
+  file. Saves are one at a time, and one that changes nothing writes nothing.
+- **A capture that ended stayed ended** (`1fcc0c9`): the glass kept its last picture or
+  stayed black. It is started again, every 2 s at most, and stopping one waits a second at
+  most.
+- **Alt+F4 destroyed the glass or the dock** until a restart (`53c53e7`). It hides the
+  glass and closes an open drawer now.
+
+**The hang of 23.11.2026:** the defect in the diff loop is certain and fixed. That it
+caused that hang is the audit engineer's inference, about 60 % confident by their own
+estimate. It is not proven. If the app hangs again, the stall log's `hang` lines are still
+the first thing to read.
+
+**Not verified:** not run on a release build.
+
+## Session 14, 25.12.2026, the housekeeping list of 4.10.2026
+
+Five things the owner had put aside for later:
+
+- **The Follow recorder is gone** (`16d65dc`): the measure module, its commands, its state
+  fields, its place in Settings and its analysis script. It was tooling for one
+  measurement (17.9.2026). The stall log, the structure recorder and the two recordings
+  the tracker's tests replay stay. A config that still carries its switch loads with its
+  other settings intact.
+- **A still stays the same still** (`48e4438`, `adr.rg.040`). Pressing Still on the dock
+  for a still that was switched off replaced the captured picture with whatever was in
+  that place now. It brings the captured one back, as the RG mark and the shortcut always
+  did. The button's tooltip says which it will do. Two engine tests.
+- **`claude -p` has a name** (`18f14c0`, `adr.rg.003` amended). It was "unknown" with blank
+  figures and a promise that they would come. It is a surface of its own, shown as
+  "claude -p", with a line saying why its figures are blank and where its edits are. It
+  never feeds the gauge; a test pins that.
+- **A session popped out in front of the locked pane releases the lock** (`3cf2c9e`,
+  `adr.rg.033` amended). The Claude app's own windows were left out by process id, so the
+  glass read the popped-out window under the hidden pane's name. The app's other windows
+  are not looked at for 500 ms after a lock. Not measured on a real popped-out window:
+  none was open. If one turns out to be owned or without a caption, the old behaviour
+  stays.
+- **An empty quota gauge says what to do** (`d0c9333`), in three cases that used to share
+  advice: the status line is not set up (a button to Settings), no CLI session is running,
+  or one is running and has not reported yet. No figure is shown that was not reported.
+
+**Measured:** fmt, clippy and `pnpm check` clean at `d0c9333`, 200 tests on that branch.
+None of the five seen on a release build.
+
+## Session 14, 25.12.2026, Start with Windows (adr.rg.039)
+
+**Why:** a companion used daily should be there after sign-in, and the owner decided on
+25.12.2026 that it may be, by the user's own switch.
+
+**What** (`f25ee7f`, `src-tauri/src/autostart.rs`, Settings > Start with Windows):
+- Off by default. On, it is one value, `ReviewGlass`, in the user's Run key: the running
+  exe's path and `--autostart`. The registry is the truth; nothing is copied to
+  `config.json`.
+- Settings names each state: off, on, on for another copy (its path, whether it is still
+  there, and Use this copy), and on but switched off in Windows' own Startup apps, which
+  ReviewGlass reads and never overrides.
+- An upgrade keeps the choice. Tauri's uninstaller deletes the value, also when an
+  installer uninstalls an older version first, so `--remove-integration` leaves
+  `~/.reviewglass/autostart-restore.json` and `--restore-integration` puts the value back
+  within the hour.
+
+**Measured:** 205 tests on that branch, 11 of them new, on a fake key; no test touches the
+real registry. The section's states rendered in headless Edge.
+
+**Not verified:** a real sign-in, and the installer.
+
+## Session 14, 25.12.2026, the product's own mark (adr.rg.043)
+
+**Why:** the app, the tray, the taskbar and the installer carried the framework's logo.
+
+**What** (`e186109`):
+- The mark is the product drawn: a page of small text, and the amber-framed glass over it
+  reading two lines large, with the glass's tab. It is an original drawing.
+- A second, simpler drawing serves 16-32 px, where the page would be noise.
+- The NSIS installer has its own sidebar and header pictures.
+- `docs/media/logo/` holds the two SVGs, two variants that were not chosen, and
+  `make-icons.py`, which makes every file from them.
+
+**Checked:** `icon.ico` holds 16, 24, 32, 48, 64 and 256 px, with 32 px first because Tauri
+takes the first entry as the window and tray icon. Every size was viewed on a light and a
+dark ground.
+
+**Not verified:** in the taskbar, the tray and the installer on a real Windows.
+
+## Session 14, 26.12.2026, the checks
+
+**The gates on the merged tree** (`cargo fmt`, clippy `-D warnings`, `cargo test`,
+`pnpm check`):
+
+GATES: TO BE FILLED
+
+### Live checks on the release build (26.12.2026)
+
+TO BE FILLED BY THE ORCHESTRATOR
+
+## Between sessions, 23.12.2026, SvelteKit 3 and Tauri 2.13: the ten open advisories
+
+**Why:** ten Dependabot alerts were left on 23.11.2026: nine waited for SvelteKit 3 and
+one, `glib`, for Tauri.
+
+**What:**
+- `@sveltejs/kit` 3.7.0 with adapter-static 4.0.2 and cookie (npm) 2.0.2; the `cookie`
+  crate 0.18.3 for a newer advisory, GHSA-8wcq-xq25-7fhm (#41, `940121c`). The
+  configuration moved from `svelte.config.js` into `vite.config.js`.
+- Tauri 2.13.1, wry 0.58.2 and tao 0.38.0, so the lock has glib 0.22.11 and none below
+  0.20 (#42, `c702b39`).
+
+**Measured:** the gates pass, 194 tests, 5 ignored; `Cargo.lock` went from 531 to 479
+packages.
+
+**Not checked for this entry:** the alert list on GitHub itself.
+
 ## Session 13, 23.11.2026, Dependabot: 24 alerts, none in what ships, 14 closed by patch bumps
 
 **Why now:** P7 ships the app to other machines, and GitHub listed 24 open Dependabot
