@@ -70,11 +70,6 @@ because neither left a trace.
 
 **Not verified:** no such line has been seen from a running build.
 
-**Left, found while this was written:** the install test reads a quit line only when
-nothing follows its first word (`Get-QuitSource` in `lib.ps1`), and the `restart-manager`
-line goes on in brackets. Its step F.quit, which records and does not judge, would report
-"none" for it, and its expected text still names only `windows-session-end`.
-
 ## Session 15, 26.12.2026, Connect, Disconnect and the uninstaller keep their promises
 
 **Why:** the install test's expectations were read from the code and set beside the README
@@ -210,7 +205,15 @@ and a download button once a release is published and signed.
 **The gates on the merged tree** (`cargo fmt`, clippy `-D warnings`, `cargo test`,
 `pnpm check`, `pnpm notices:check`):
 
-GATES: TO BE FILLED
+All pass on the final tree, run once after the last change:
+- `cargo fmt --check`: clean.
+- clippy `--all-targets -D warnings`: clean.
+- `cargo test`: 277 passed (263 library, 4 hook, 10 statusline), 8 ignored.
+- `pnpm check`: 203 files, 0 errors, 0 warnings, the notices file against both lockfiles.
+- `pnpm notices:check`: "third-party notices match (272 crates, 10 packages)", against the
+  real bundle.
+- The install test's `-SelfTest`: 143 passed, 0 failed, in PowerShell 7.7.1 and in Windows
+  PowerShell 5.1. It tests the test against a pretend machine, not ReviewGlass.
 
 **Not observed:** the exit lines and About's licence links on a running build; anything of
 the installer, the upgrade or the uninstaller on a machine; the Desktop icon after the

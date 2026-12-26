@@ -701,7 +701,7 @@ function Invoke-ScenarioF {
     $own = Get-Fixture 'settings-own.json'; $file = Join-Path $P.Work $Job.installer
     $lines = @(Read-Line $P.Stall).Count; $connected = [string](Read-Text $P.Settings)
     Step 'F.exit' 'The silent uninstall, with ReviewGlass running' 'source' 'installer.nsi Section Uninstall; process.nsh' 'exit 0, the running app ended' { $n = @(Get-AppProcess).Count; $c = Uninstall-Silent; $a = @(Get-AppProcess).Count; Seen ($c -eq 0 -and $n -eq 1 -and $a -eq 0) "exit $c; running before $n, after $a" }
-    Step 'F.quit' 'What the stall log says of that end' 'source' 'session_end.rs: WM_ENDSESSION, which the Restart Manager sends too' 'recorded: by=windows-session-end if the Restart Manager''s message reached the app, else none' -Note { Seen $true "quit lines: $(Join-OrNone @(Get-QuitSource (Read-Line $P.Stall) $lines))" }
+    Step 'F.quit' 'What the stall log says of that end' 'source' 'session_end.rs: WM_ENDSESSION, which the Restart Manager sends too' 'recorded: by=restart-manager if the Restart Manager''s message reached the app (by=windows-session-end before 0.2.1''s last change), else none' -Note { Seen $true "quit lines: $(Join-OrNone @(Get-QuitSource (Read-Line $P.Stall) $lines))" }
     Save-Evidence 'after-uninstall'
     Test-Uninstall 'F' $own $connected
     Step 'F.within' 'Installed again within the hour (what an upgrade that uninstalls first is)' 'readme' 'README "Uninstalling": "an install within the hour"; restore_at in integration.rs and autostart.rs' 'connected and chained as before, the Run value back, both markers gone' {

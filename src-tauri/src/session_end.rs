@@ -40,9 +40,10 @@ mod imp {
         if msg == WM_ENDSESSION && wparam.0 != 0 {
             // The same message closes the app for an installer or uninstaller: Windows'
             // Restart Manager sends it with ENDSESSION_CLOSEAPP (0x1) in lParam. Say which,
-            // or an upgrade reads in the log as Windows shutting down.
+            // or an upgrade reads in the log as Windows shutting down. One word after `by=`,
+            // like every exit line: the install test reads it so.
             let by = if lparam.0 as usize & 0x1 != 0 {
-                "by=restart-manager (an installer or uninstaller closing the app)"
+                "by=restart-manager"
             } else {
                 "by=windows-session-end"
             };
