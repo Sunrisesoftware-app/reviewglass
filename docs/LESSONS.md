@@ -29,7 +29,7 @@ else. Each parallel worker gets a private scratch folder, named for it, before i
 
 ## A merge without conflicts can still be wrong (2026-12-25)
 
-Two branches each passed the gates. In one, a start-up change removed the only use of
+Two branches were each sound on their own. In one, a start-up change removed the only use of
 `Engine::is_still` outside the tests, and the function was marked `#[cfg(test)]`
 (`24ea9ba`). In the other (`48e4438`), the fix for the dock's Still began to use it
 in the app. The two edits touched different lines, git merged them without a word, and the

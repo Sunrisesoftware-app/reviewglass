@@ -1,18 +1,54 @@
 # ReviewGlass — Product & Architecture Specification
 
-**Version:** 0.5
-**Date:** 2026-11-23
+**Version:** 0.6
+**Date:** 2026-12-26
 **Owner:** Petri Korhonen / Sunrise Software Oy
 **Status:** In use by the author. P0-P2, P4 (with P4b and P4c) and P6 done, P3 built;
 the glass locks to a Claude Code pane, gives it up when another window comes to the
 front, and has the diff window glued to its side. P9 (the glass in other applications)
-has its privacy line and its recorder; its lock waits on another means (7). P7's update
-model is decided (D10); P6 with a real backend, P5, the rest of P7 and P8 wait.
-**Model:** Atlas system `reviewglass` (modules `rg.*`, decisions `adr.rg.001`-`036`).
+has its privacy line and its recorder; its lock waits on another means (7). P7 is built up
+to its last step, the installer's run on a clean Windows. The app is 0.2.0; what the
+session of 2026-12-26 built is not yet observed by the owner. P6 with a real backend, P5
+and P8 wait.
+**Model:** Atlas system `reviewglass` (modules `rg.*`, decisions `adr.rg.001`-`044`).
 **Repository:** github.com/Sunrisesoftware-app/reviewglass, public since 2026-09-17 by
 the owner's decision. The name is kept (`adr.rg.008`, accepted 2026-11-13).
 The repo carries a copy of this document at `docs/REVIEWGLASS-SPEC.md`; this artifact is
 the source of truth.
+
+### What changed from v0.5
+
+One overnight session (2026-12-25 to 26) on the owner's brief that the tool go into daily
+use, and the packaging steps built after v0.5 was written. Eight decisions
+(`adr.rg.037`-`044`), two amended (`adr.rg.003`, `adr.rg.033`). `041`, `042` and `044` are
+proposed: built, and waiting to be observed. Items 2 to 9 were checked by unit tests, by
+rendered pages and by eye on the drawings; none is claimed here as observed on a running
+release build.
+
+1. **P7's steps 1 to 4 are built** (`adr.rg.037`, `adr.rg.038`): one version with an About,
+   Connect and Disconnect in Settings, the NSIS installer, and the release workflow. The
+   installer has not been run on a machine (6.3, `installer-integration`; 8).
+2. **Start with Windows** (D11, `adr.rg.039`): the user's switch, off by default.
+3. **The product has its own mark** (`adr.rg.043`): the glass over a page, reading two
+   lines large. Tauri's default icons are gone (8.1).
+4. **One look for every window** (6.4, `adr.rg.044`): shared tokens that follow the Windows
+   theme, line icons, and a harness that renders and measures every state without the app.
+   The halo stands still.
+5. **No lock is held across git, and a graphics driver that does not answer cannot hang the
+   app** (6.3, `diff-service`, `capture-engine`). A defect that
+   could freeze every window was found and fixed. It may be the hang of 2026-11-23; that
+   is an inference and is not proven (9).
+6. **ReviewGlass recovers by itself** (`adr.rg.042`): a dead page, a lost browser process
+   and an ended capture are each started again, within a budget.
+7. **The windows stay reachable when the screens change, and grow with the scaling**
+   (`adr.rg.041`).
+8. **A still stays the same still** until it is resumed (`adr.rg.040`), whichever control
+   asks for it.
+9. **Smaller lines moved**: `claude -p` is a surface of its own (`print`, `adr.rg.003`
+   amended); a second window of the Claude app in front releases a lock (`adr.rg.033`
+   amended); an empty gauge names one of three reasons; session records are pruned after a
+   day; a mistyped setting costs that setting.
+10. **The Follow recorder is gone.** Its measurement was done on 2026-09-17.
 
 ### What changed from v0.4
 
@@ -204,11 +240,11 @@ It is built first for the author's own use, distributed later as an open-source 
 | D8 | Polish before new phases | **It must feel part of the Claude app.** Not in daily use until it does: windowed, locked to a pane, the diff a key away. New phases (P6 with a real backend, P5, autostart) wait until the tool is seamless. Decided by the owner. | 2026-09-27 |
 | D9 | The next phase | **P9, the glass in other applications.** In daily use the glass found a text column in Chrome by pixels alone; locking to another application's reading area the way it locks to a Code pane is the next real gain. It starts with a measurement and a privacy decision. Decided by the owner. | 2026-10-04 |
 | D10 | How updates arrive | **The user fetches them; the app never does.** (1) GitHub Releases: the installer run over the installed version; the app's About shows its version and opens the releases page in the browser. (2) A winget package, its manifest made by the release workflow. An in-app check (Tauri's updater) would be a second network path beside Explain and is not taken; it would need its own decision. Decided by the owner. | 2026-11-23 |
+| D11 | Start with Windows | **The user's switch, off by default** (`adr.rg.039`). One value in the user's own Run key, which is the only place it is kept; Windows' own switch for startup apps is read and never overridden. It takes autostart out of what D8 holds back. Decided by the owner. | 2026-12-25 |
 
-The architecture decisions are `adr.rg.001`-`036`, rendered in the repository under
+The architecture decisions are `adr.rg.001`-`044`, rendered in the repository under
 `docs/adr/` (`adr.rg.029` superseded by `adr.rg.030`; `adr.rg.028`'s placement by
-`adr.rg.034`); this table keeps the product-level ones. D10 enters the Atlas model as a
-decision when P7 starts.
+`adr.rg.034`); this table keeps the product-level ones. D10 is `adr.rg.037` in the model.
 
 ### 3.1 Consequences of D1 (Apache-2.0)
 
@@ -294,7 +330,7 @@ always optional and always fails soft.
 | Does `statusLine` run? | Desktop Code tab | **No.** Measured on Claude Code 2.1.268. A Desktop session (`entrypoint: claude-desktop`) started after the passthrough was configured, which produced user and assistant messages, wrote nothing to the log. A CLI session in the same directory three minutes later wrote on every message. | 2026-09-11 |
 | Does `statusLine` run? | Terminal CLI | **Yes.** Measured on Claude Code 2.1.268. The first call of a session carries no `rate_limits`, no `prompt_cache` and a null `context_window.current_usage`; from the first API response on, `rate_limits` carries `five_hour` and `seven_day` with `used_percentage` and `resets_at`, `session_name` appears, and `prompt_cache` follows on the next call. `pr` was absent outside a git repository, as specified. Print mode (`claude -p`) runs no status line at all: it has no line to render. | 2026-09-11 |
 | Does `PostToolUse` run? | Desktop Code tab | **Yes.** Measured 2026-09-18 on 2.1.274 (`entrypoint: claude-desktop`): a `Write` with the hook configured wrote its event, in a session that was already running when the hook was configured - unlike the status line, no restart is needed. | 2026-09-18 |
-| Does `PostToolUse` run? | Terminal CLI | **Yes.** Measured 2026-09-18 on 2.1.268 in print mode (`entrypoint: sdk-cli`), where no status line runs. | 2026-09-18 |
+| Does `PostToolUse` run? | Terminal CLI | **Yes.** Measured 2026-09-18 on 2.1.268 in print mode (`entrypoint: sdk-cli`), where no status line runs. Such a run is the surface `print` (6.3). | 2026-09-18 |
 
 **This is the outcome section 4 called "the most likely awkward case": fires in CLI only,
 on the secondary surface, while the primary surface is blind to the channel.**
@@ -412,14 +448,14 @@ surfaces whether or not a status line is configured. Since `statusLine` does not
 the Desktop Code tab, this is the **only** channel that reaches the primary surface, and
 it is load-bearing rather than a fallback (`adr.rg.003`).
 
-Fields consumed: `entrypoint` (`"claude-desktop"` / `"cli"` — the only surface marker
-there is), `sessionId`, `cwd`, `version`, the record kinds, for a count of assistant
-turns, and the `customTitle` of `custom-title` records - the session's title as the
-desktop app shows it, which names Desktop sessions in the Sessions table and is what
-`adr.rg.022` matches a pane's header against. The record recurs every few lines of a
-live session; a title once seen is kept, since a long transcript may hold one only
-beyond the tail that is read. Nothing else. **The conversation itself is never read**,
-and the file is opened read-only and never written, truncated or moved.
+Fields consumed: `entrypoint` (`"claude-desktop"`, `"cli"`, or `"sdk-cli"` for a
+`claude -p` run — the only surface marker there is), `sessionId`, `cwd`, `version`, the
+record kinds, for a count of assistant turns, and the `customTitle` of `custom-title`
+records - the session's title as the desktop app shows it, which names Desktop sessions in
+the Sessions table and is what `adr.rg.022` matches a pane's header against. The record
+recurs every few lines of a live session; a title once seen is kept, since a long transcript
+may hold one only beyond the tail that is read. Nothing else. **The conversation itself is
+never read**, and the file is opened read-only and never written, truncated or moved.
 
 What it does not carry: `rate_limits`, cost, or context percentages. That absence is what
 forces the borrowed gauge of `adr.rg.009`.
@@ -506,7 +542,8 @@ Claude Code session 1..N  (Desktop Code tab and terminal CLI)
 
 ReviewGlass process (Tauri v2)
   ├─ Rust core: session sources, usage model, diff loop and git, capture, follow-session,
-  │             the frame (a click locks the glass to a pane), the stall log
+  │             the frame (a click locks the glass to a pane), the stall log,
+  │             recovery (6.3, glass-window), a watch on the screens
   ├─ glass    frameless, always-on-top: the magnifier, in Follow, Lens or Still
   ├─ dock     a strip in a screen corner; its drawer is the panel (Sessions, Diff, Settings)
   ├─ halo     a ring on the pointer in Follow; click-through
@@ -536,7 +573,8 @@ finder are single-purpose overlays that never take a click. The glass, the halo 
 finder are excluded from capture, so the glass never shows ReviewGlass itself; the dock
 and the diff window are not, so a screenshot or a screen share sees them like any other
 window (`adr.rg.025`, `adr.rg.028`). The diff window is created when it is opened and
-destroyed when it is closed.
+destroyed when it is closed. The other four are created once, at the start, and Alt+F4
+never destroys them: it hides the glass, as Esc does, and closes an open drawer.
 
 **What runs.** One `reviewglass.exe`, its WebView2 processes as its children (five to nine,
 recognised by the identifier `app.sunrisesoftware.reviewglass` in their command line),
@@ -575,7 +613,9 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   single-value setting, so ReviewGlass takes over the user's status line entirely; if
   the collector prints nothing the line goes blank. MUST complete in well under the
   300 ms debounce window. MUST exit 0 on any internal failure, falling back to a
-  minimal status line. MUST store the payload verbatim and uninterpreted, so a field the
+  minimal status line. After its line is out and its record stored, it removes session
+  records older than a day, at most 50 a run, so the spool stays small whether or not the
+  app runs. MUST store the payload verbatim and uninterpreted, so a field the
   app does not read yet is still there when it learns to. MUST refuse a session id that
   is not a safe file name rather than writing to a path of the payload's choosing.
   MUST report a parse failure on stderr under `REVIEWGLASS_DEBUG` and say nothing
@@ -598,7 +638,8 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   configured with the matcher `Edit|Write|MultiEdit|NotebookEdit`
 - **dependsOn:** none
 - **contract:** fire-and-forget; always exits 0; never writes to stderr; does no git
-  work itself; prunes its own events older than an hour.
+  work itself; prunes its own events older than an hour, and the half-written files a
+  killed run leaves.
 
 ---
 
@@ -612,7 +653,10 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   written files (readers retry once on parse failure, then leave the file for the next
   pass). MUST expire session records whose file has not been touched within a TTL
   (10 minutes) so closed sessions leave the panel — Claude Code writes no close record on
-  either channel, so age is the only signal a session ended. MUST handle N concurrent
+  either channel, so age is the only signal a session ended. A record whose file was last
+  written before the TTL is skipped by the time in the directory listing, never opened.
+  An event file that still does not parse a minute after it was written is passed over.
+  MUST handle N concurrent
   writers and one reader without locking. Event files are read once and left in place
   for the hook's own prune: the reader remembers which it has read, so a restarted app
   finds the last hour's edits again (`adr.rg.024`); older events are passed over. The path
@@ -632,8 +676,8 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   `ClaudeStatusLineSource` reads the spool and reaches CLI sessions;
   `ClaudeTranscriptSource` reads the JSONL under `~/.claude/projects/` and is the only
   thing that reaches a Desktop session, because `statusLine` does not run there.
-  Every `SessionSnapshot` MUST carry a `surface` field (`desktop` / `cli` / `unknown`)
-  taken from the transcript's **`entrypoint`**, never guessed: the statusLine payload
+  Every `SessionSnapshot` MUST carry a `surface` field (`desktop` / `cli` / `print` /
+  `unknown`) taken from the transcript's **`entrypoint`**, never guessed: the statusLine payload
   carries no marker, and on 2.1.268 both surfaces write transcripts under
   `~/.claude/projects/` and both carry a `scratchpad_dir`, so neither separates them.
   A session seen on both channels is one session keyed by `session_id`, with the
@@ -641,6 +685,10 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   `surface` outright. A session already found through the spool resolves its surface
   from the transcript its own payload names, rather than depending on a directory scan
   reaching it. Transcripts are opened read-only and never written, truncated or moved.
+  What a transcript's tail said is kept by its path, modification time and length, so an
+  unchanged one is not read again. **`print`** is a `claude -p` run (`entrypoint`
+  `sdk-cli`): its hooks run, so its edits reach the Diff tab, but it renders no status
+  line, so it has no figures and is never a source for the gauge.
   A Desktop session's name is its transcript's `custom-title` (5.2); a statusLine
   `session_name` wins where both exist.
 - **which session is under the cursor** (`adr.rg.022`, `follow_session.rs`): while the
@@ -713,6 +761,11 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   - Zoom is clamped to 150-400%. Above roughly 400% bitmap scaling visibly degrades;
     offering higher factors would promise sharpness the technique cannot deliver.
   - A hidden glass holds no capture session at all.
+  - **Its start and its end cannot hang the app** (`adr.rg.042`). A capture starts on a
+    thread of its own, one at a time; a start that was switched off meanwhile ends itself,
+    and its frames are never published. One that does not answer in 5 s is said on the
+    glass and in the stall log. A stop is waited for one second at most. A capture that
+    ended by itself, or would not start, is started again, every 2 s at most.
   - **Nothing that changed is skipped.** A frame is not published when nothing in the box
     changed: the compositor's dirty regions first, then a hash of the crop. The hash reads
     every byte. It used to sample one byte in 250, and a typed character, a hundred-odd
@@ -750,12 +803,13 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   the cursor, held by the pane lock, with Fit sizing the glass to the column),
   **Lens** (the glass rides on the cursor, click-through), **Still** (the picture stops -
   a still, not a locked live region, so a captured instruction survives working
-  elsewhere, `adr.rg.012`). Switched on and off from the dock (`adr.rg.018`) or the global
-  shortcut, which the dock names. Starts hidden at every start. In Follow the source holds
-  still while the pointer is over the glass or the dock, so reaching for a control never
-  swaps the picture. Geometry, zoom and mode persist; the parked glass and the lens keep
-  separate sizes, stored only when the user resizes. Every action has a visible control
-  as well as its keyboard or mouse gesture.
+  elsewhere, `adr.rg.012`; it stays that same still until it is resumed, whichever control
+  asks for Still again, `adr.rg.040`). Switched on and off from the dock (`adr.rg.018`) or
+  the global shortcut, which the dock names. Starts hidden at every start. In Follow the
+  source holds still while the pointer is over the glass or the dock, so reaching for a
+  control never swaps the picture. Geometry, zoom and mode persist; the parked glass and the
+  lens keep separate sizes, stored only when the user resizes. Every action has a visible
+  control as well as its keyboard or mouse gesture.
 - **The frame** (`adr.rg.026`, `adr.rg.027`): a click on a Code pane locks the glass to it;
   the bar names the pane's session, offers the release and says when a window in front
   holds the picture. A lock from none centres the glass on the screen at Fit's width - the
@@ -774,20 +828,37 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   minimised, releases the lock at once (the shell's own windows do not); the bar says
   which window came to the front, and the glass reads whatever is in front, by pixels as
   outside the app. A window that overlaps the box without being in front still only holds
-  the picture (`adr.rg.026`). In Follow the picture lets the mouse through: the wheel's
+  the picture (`adr.rg.026`). A second window of the Claude app - a session popped out, or
+  the main window in front of one - counts as such a window (amended 2026-12-25); its
+  menus, dialogs and tool windows do not, and the app's other windows are not looked at
+  for 500 ms after a lock. This is not yet measured on a real popped-out window. In
+  Follow the picture lets the mouse through: the wheel's
   zoom, a double-click's freeze and the right-click menu are on the bar.
 - **See-through** (`adr.rg.035`): in Follow, while the pointer is over the picture, its
   ground is dropped and the magnified picture drawn at the user's level (25-75 %, 45 by
-  default; the bar's ◐ and Settings > Glass), fading in and out over 150 ms, so the
-  window behind shows in place and a control is found without moving the glass. The bar
-  and the tab stay opaque.
+  default; the bar's see-through button and Settings > Glass), fading in and out over 150
+  ms, so the window behind shows in place and a control is found without moving the glass.
+  The bar and the tab stay opaque.
 - **A session window's column and the widest glass** (`adr.rg.036`): a lock on a session
   popped out into a window of its own takes the message column as its reading area (the
   span of the messages in the conversation's scroll area, read at the lock and at each
   reread), or the page where the column is within 40 px of it. Fit never makes the glass
   wider than the user's share of the screen (Settings > Glass, 40-100 %, 60 by default);
   a wider column keeps the zoom and is read by moving the pointer along it.
-- The bar's base text is 13 px at bar size 100 %, and a menu offers 125-200 %.
+- The bar's base text is 13 px at bar size 100 %, and a menu offers 125-200 %. What the bar
+  says about the pane has a place of its own, so a lock does not move the buttons.
+- **When the screens change** (`adr.rg.041`, `display.rs`) - a monitor gone or back, another
+  resolution or scaling, a moved taskbar - nothing is done until they have been quiet for
+  0.9 s. Then the glass, and a free diff window, stay where the user left them whenever
+  that place can be reached; when it cannot, they are moved to the nearest place where
+  they are whole, never resized. That place is not stored as the user's, so they go home
+  when the screen comes back. While the glass is away only a drag gives it a new home.
+- **Recovery** (`adr.rg.042`, `revive.rs`), for every window: a page whose web process died,
+  or that has not answered for 10 s, is loaded again, at most three times a minute, and
+  takes its state from the core; a still keeps its picture. A lost browser process closes
+  every page, so the app restarts itself, at most three times in 30 minutes, counted in
+  `~/.reviewglass/restarts.json`. Past that it stays as it is, and the stall log, the
+  tray's tooltip and a notification say so. Each step is a line in the stall log.
 
 ---
 
@@ -805,7 +876,14 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   from the strip away from the screen's edge and back; its free corner is a named handle
   that resizes it with the snapped corner fixed, and the size is remembered
   (`adr.rg.021`). The tray, the glass's bar and its menu open the same drawer; there is
-  no other panel window.
+  no other panel window. **Still** from the dock keeps what the glass shows, brings back a
+  still that was switched off, or, from a glass that was off in Follow, takes one new
+  picture of the place it last showed; the tooltip says which (`adr.rg.040`). Its sizes are
+  logical pixels, made physical by the scaling of the screen it is on, and the drawer is
+  never larger than that screen holds. When the screens change it takes its corner again,
+  on the screen the user left it on if that is there, else on the nearest
+  (`adr.rg.041`). A drawer that fills the screen says nothing about the side, so the
+  corner stands.
 
 ---
 
@@ -817,7 +895,8 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
 - **contract:** while the glass is in Follow, a ring rides on the pointer so the eye, on
   the parked glass, still knows where the hand is (`adr.rg.014`). Centred to the pixel;
   never takes a click; excluded from capture; hidden in Lens and Still and while the
-  glass is hidden; off by one click on the glass's bar, and the choice persists.
+  glass is hidden; it does not animate, and a dark line beside the orange carries it on a
+  white ground; off by one click on the glass's bar, and the choice persists.
 
 ---
 
@@ -851,11 +930,20 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   last tab is remembered. All tabs render correctly when their data source is absent
   (no Pro/Max plan, no git repo, no CLI session, older Claude Code version) by hiding the
   affected element rather than showing zeros or errors — and by naming the reason
-  wherever the user can act on it. **The session choice:** a radio column on the Sessions
-  table chooses all sessions or one, the chosen row bold; the Diff tab then shows that
+  wherever the user can act on it. **The session choice:** a row of the Sessions table is
+  one large button, for all sessions or one; the Diff tab then shows that
   session's edits alone and says so, with "show all sessions" one click away. Follow can
   make the choice (5.5, `session-source`), marked as Follow's, behind a visible switch on
   the Sessions tab that says what Follow sees.
+- **An empty gauge** says which of three it is, and what to do: ReviewGlass's status line
+  is not set up in Claude Code (a button to Settings), no CLI session is running (run
+  `claude` in a terminal; a `claude -p` run does not count), or one is running and has not
+  reported yet.
+- **Settings by sections**, with a row of names that jumps to each: Claude Code
+  (`installer-integration`), Start with Windows (`adr.rg.039`), Glass, Quota alerts,
+  Explain, Measurements (the stall log and the structure recorder, folded), About. **Start
+  with Windows** names what the registry says: off, on, on for another copy, or on but
+  switched off in Windows' own Startup apps.
 - **The Diff tab by session** (`adr.rg.024`): the list is grouped under each session's
   name, the session with the newest edit first; each file named first, with its project
   and folder under it; an agent's own working files - its scratchpad, `~/.claude` - in a
@@ -896,8 +984,13 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
 - **contract:** runs `git diff HEAD` scoped to the changed path, in the repository that
   contains it, on its own 300 ms loop; a tick is the debounce: every event for one path
   within it becomes one diff. Never edits, stages or writes into a repository.
+  - **Git cannot hang the app.** No lock is held while git runs, the panel's commands run
+    off the main thread, and a git call that has not answered in 30 s is ended and said
+    so. Git is run with `GIT_OPTIONAL_LOCKS=0` and without its file-system monitor, so it
+    takes no `index.lock` in the agent's repository and leaves no process behind.
   - **Statuses, each with its reason:** changed, unchanged, untracked, not in a
-    repository, denied, missing, too large (over 512 KB), binary, git failed.
+    repository, denied, missing, too large (a new file, or a tracked file's diff, over
+    512 KB), binary, git failed.
   - **Denylist first:** a path matching the configurable secret-file denylist (`.env*`,
     `*.pem`, `*.key`, `id_*`, `*.tfvars`) is shown as denied - the user sees that the
     agent touched it - and is never handed to git or read.
@@ -921,7 +1014,8 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
     listed, `git status` in the repository of the session's working folder names the
     changed, staged, untracked and renamed files, each diffed as an edit is, the denylist
     first, at most 40, the newest first, the rest counted. Off the main thread. Nothing is
-    written, and nothing is remembered between reads.
+    written. The last answer is kept in memory for up to four sessions and given again
+    while nothing it was read from has changed.
 
 ---
 
@@ -994,16 +1088,21 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   (`%APPDATA%/app.sunrisesoftware.reviewglass/config.json`, which the app creates itself
   and is therefore real, not virtualised). Contains no secrets. Writes atomically (temp
   file plus rename). A corrupt config file resets to defaults, keeps the old one beside
-  it as `.bak`, and says so visibly rather than failing to start. Opened before the
-  app's windows exist (10). A value derived from a setting is never written back as the
-  setting: Fit's width is not the user's width; a glass locked here (`adr.rg.030`) stores
-  its place and size as the user's own, because locking is the user adopting them. The
-  diff window's side or free place (`adr.rg.034`), the see-through switch and level
-  (`adr.rg.035`) and Fit's widest glass (`adr.rg.036`) are the user's settings.
+  it as `.bak`, and says so visibly rather than failing to start. A value of the wrong
+  type costs that setting alone, and its name goes to the stall log (the rule of
+  `adr.rg.011`, held to the app's own file). Saves are one at a time, and one that changes
+  nothing writes nothing. Opened before the app's windows exist (10). A value derived from a
+  setting is never written back as the setting: Fit's width is not the user's width; a glass
+  locked here (`adr.rg.030`) stores its place and size as the user's own, because locking is
+  the user adopting them. The diff window's side or free place (`adr.rg.034`), the
+  see-through switch and level (`adr.rg.035`) and Fit's widest glass (`adr.rg.036`) are the
+  user's settings. The drawer's size and the attached diff window's thickness are stored in
+  logical pixels (`adr.rg.041`). Start with Windows is not here: the registry holds it
+  (`adr.rg.039`).
 
 ---
 
-**`installer-integration`** *(installer step)*
+**`installer-integration`** *(Rust, Settings > Claude Code, and the installer's hooks)*
 
 - **inputs:** existing `~/.claude/settings.json`
 - **outputs:** both collectors placed under `~/.reviewglass/bin`; updated settings with
@@ -1021,11 +1120,40 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   (`adr.rg.019`). MUST give the app its own toast identity: the unpackaged exe's toasts
   are attributed to Windows PowerShell today. MUST replace both collectors on every
   upgrade. MUST create the Start Menu entry Stop ReviewGlass (`taskkill /IM
-  reviewglass.exe /F /T`), the way out of a hung app whose tray no longer answers; until
-  an installer exists it is made by hand. SHOULD do the settings step as a visible
-  first-run step of the app itself - showing the change, with an undo - which the
-  uninstaller reverses by calling the app, rather than as JSON edits in the installer
-  script.
+  reviewglass.exe /F /T`), the way out of a hung app whose tray no longer answers.
+- **As built** (`adr.rg.038`): the installer places files only. The settings step is
+  Connect in Settings > Claude Code, which shows the change first and has Disconnect as
+  its undo; the first start on a machine without it opens there. The collectors are
+  replaced at every start when they differ from the ones the app ships. The uninstaller runs
+  `reviewglass.exe --remove-integration` and the installer's last step runs
+  `--restore-integration`, so an upgrade that uninstalls first keeps the connection.
+- **Start with Windows** (`adr.rg.039`, `autostart.rs`): Tauri's uninstaller deletes the
+  Run value. The same two calls carry the user's choice over an upgrade, by a marker,
+  `~/.reviewglass/autostart-restore.json`, that is good for an hour. A real uninstall
+  leaves no Run value.
+- Neither the installer nor an upgrade nor an uninstall has been run on a machine yet (7).
+
+---
+
+### 6.4 The look (`adr.rg.044`, proposed)
+
+- **One source:** `src/lib/theme.css` holds the colours for light and dark, the type scale,
+  the control sizes and the focus ring, and every window takes them from there. The
+  windows follow the Windows theme, the glass's bar and the dock included.
+- **Legible by rule:** no text under 13 px; text at 4.5:1 or more and the edge of anything
+  that can be operated at 3:1 or more, in both themes. Colour is never the only sign: a
+  high quota has an icon, a lit mode its word.
+- **Icons** are ReviewGlass's own line drawings (`Icon.svelte`), and never the only name of
+  a control. Every button on a bar answers the pointer and the keyboard.
+- **Stillness:** a figure, a lit word or a lock moves nothing beside it, and nothing
+  animates without end.
+- **The harness** (`scripts/ui-harness/`) renders the built pages with a mocked core in
+  headless Edge, each state in both themes and at 100 and 150 % scaling, and measures
+  these rules on what is painted. It is not in the bundle and does not yet fail a build.
+  It cannot show the real windows: placement, transparency and click-through.
+- **The mark** (`adr.rg.043`): a page of small text and the amber-framed glass over it, with
+  a simpler drawing for 16-32 px. Every icon file is made from the SVGs in
+  `docs/media/logo/`.
 
 ---
 
@@ -1046,7 +1174,7 @@ Each phase is independently useful and independently shippable.
 | **P9** | The glass in other applications | `capture-engine`, `glass-window`, a reader of other applications' structure | **Started** (D9): the privacy line (`adr.rg.032`) and the recorder are built, and the glass already gives a locked pane up to a window in front and reads it by pixels (`adr.rg.033`). The owner's report of 2026-11-11 asks for another means before the lock is built: the box jumps with size changes, the column wavers with the text's width, Excel does not work, File Explorer's folder tree is not a box, overlapping windows confuse it. The plan as first written: a click in another application locks the glass to its reading area - a page's main content, an editor's text - as a click on a Code pane does, with Lock here and the box along the area's edges; where an application says nothing about its structure, the pixel column detector stays. Starts with a measurement of what Chrome, Edge, VS Code and the terminals expose, and the privacy line of `adr.rg.032`; the recorder that measures it is built (5.6) |
 | **P6b** | Hawk eye | `explain-service`, `explain-backend`, `diff-service` | **Vision.** A watcher through the P6 backend that reads the columns and the new code as they change and raises what looks wrong. A continuous send is a new privacy line (opt-in, per repository, denylist, payload disclosed) and needs its own decision before anything is built |
 | **P5** | Cache & PR panels | drawer tabs | Waits (D8). `prompt_cache` and `pr` surfaces rendered, absent-data paths verified |
-| **P7** | Packaging | `installer-integration`, the release workflow | Clean install, upgrade and uninstall on a fresh Windows 11 machine; both collectors placed and replaced on upgrade; the settings step visible and undoable; the app's own toast identity; Stop ReviewGlass in the Start Menu; a release on GitHub and its winget manifest (D10) |
+| **P7** | Packaging | `installer-integration`, the release workflow | **Steps 1-4 built** (2026-11-23): the version and About, Connect in Settings, the NSIS installer, the release workflow with winget's manifests; Start with Windows beside them (D11). **Step 5 is open:** the installer run on a clean Windows, and then the owner publishes the draft. Exit: clean install, upgrade and uninstall on a fresh Windows 11 machine; both collectors placed and replaced on upgrade; the settings step visible and undoable; the app's own toast identity; Stop ReviewGlass in the Start Menu; a release on GitHub and its winget manifest (D10) |
 | **P8** | Public release | — | A signed or documented installer, release notes. The name is kept (D4) and the repository is already public |
 | **v2** | macOS, Codex adapter | new `session-source` impl, ScreenCaptureKit backend | out of v1 scope |
 
@@ -1055,31 +1183,34 @@ else was written. That ordering held up: it was the one phase that depended on n
 Code channel, and the channel the other phases depended on turned out not to exist on the
 primary surface.
 
+**The session of 2026-12-26** added no phase. It took what was built towards daily use: the
+mark, Start with Windows, one look, recovery, the audit for hangs, and the housekeeping
+list of 2026-10-04. What remains of it is the owner's look, and four things only a real
+machine can show: a sign-in with the switch on, a monitor unplugged, a real popped-out
+session window, and the installer.
+
 ---
 
 ## 8. Packaging and distribution
 
 ### 8.1 Build
 
-Tauri's bundler produces both Windows installer formats, and both were verified on
-2026-09-11 (NSIS 1.4 MB, MSI 2.1 MB):
+The release is one NSIS installer, for the user only, with no administrator rights:
 
 ```
-src-tauri/target/release/bundle/nsis/ReviewGlass_0.1.0_x64-setup.exe
-src-tauri/target/release/bundle/msi/ReviewGlass_0.1.0_x64_en-US.msi
+src-tauri/target/release/bundle/nsis/ReviewGlass_<version>_x64-setup.exe
 ```
 
-NSIS (`-setup.exe`) is the primary artifact: it can be built on non-Windows hosts,
-which keeps CI options open. MSI is secondary; building it requires the VBSCRIPT
-optional Windows feature to be enabled, otherwise the WiX step fails.
+`src-tauri/windows/hooks.nsh` adds what Tauri's template cannot know (6.3,
+`installer-integration`). The installer carries the product's mark as its icon, header and
+sidebar (`adr.rg.043`). The MSI that v0.5 named as secondary is dropped.
 
 Three binaries ship: the app, and the two collectors - the statusLine collector and the
-PostToolUse hook collector - installed under `~/.reviewglass/bin` (`adr.rg.010`,
+PostToolUse hook collector - placed by Connect under `~/.reviewglass/bin` (`adr.rg.010`,
 `adr.rg.019`), which is why the crate declares `default-run`.
 
-The MSI build runs WiX's validation, which the Application log records as Windows
-Installer installing and completing "ReviewGlass". Nothing is installed; a reader of the
-log should not take those lines for a second copy (2026-11-23).
+Starting with Windows is not the installer's to decide: the app's own switch does it, off
+by default (D11).
 
 ### 8.2 Updates
 
@@ -1090,8 +1221,12 @@ line (8.4) holds without an exception.
    version it upgrades in place (the same identifier, the running instance stopped
    first, the collectors replaced). The app's About shows its version and a button that
    opens the releases page in the browser - the browser fetches, not the app.
-2. **winget.** The release workflow makes the package's manifest (`wingetcreate`), so
+2. **winget.** The release workflow makes the package's manifest
+   (`scripts/winget-manifest.mjs`); once the owner has submitted it,
    `winget upgrade` updates ReviewGlass the way it updates the rest of the machine.
+
+A release is a `v*` tag: `.github/workflows/release.yml` checks the version, runs CI's
+gates, builds the installer and makes a **draft** release, which the owner publishes.
 
 Not taken: Tauri's updater plugin (`"createUpdaterArtifacts": true`, signed `.sig` files
 checked against a project keypair), which would make the app ask a server for versions.
@@ -1140,8 +1275,13 @@ Stated plainly in the README, because it is a genuine differentiator:
   under the same denylist.
 - A crash writes one line - build, thread, place, message - to
   `~/.reviewglass/panic.log`, on this machine only. The stall log
-  (`~/.reviewglass/stall.log`) holds timings, sizes and command names, never pixels or
-  text.
+  (`~/.reviewglass/stall.log`) holds timings, sizes and command names, what recovery and
+  a change of screens did, and the names of settings that could not be read - never their
+  values, never pixels or text.
+- Start with Windows is one value in the registry, there only while the switch is on:
+  ReviewGlass's own path, in the user's Run key (`adr.rg.039`). Two small files beside the
+  logs hold the app's bookkeeping: `restarts.json`, the times of its own restarts, and
+  `autostart-restore.json`, the Run value for an upgrade.
 - The account quota reaches ReviewGlass only through a terminal `claude` session, because
   that is the only surface Claude Code runs a status line on. A Desktop-only user sees
   sessions but no gauge, and the panel says so rather than showing a blank.
@@ -1187,8 +1327,13 @@ rather than quietly dropped, and it should not stand in the README unexamined.
 | Another program comes to the front over the locked pane | The glass is in the way of everything else, and is closed | **This fired** (2026-10-08, "the tool is very static"). The foreground window releases the lock and the glass reads what is in front (`adr.rg.033`) |
 | A lock held across a window call from a background thread | The app hangs | **This fired** (2026-10-08): the rider held the picture's lock while asking the glass for its place, and the main thread waited on that lock. A value is copied out before any window call; a command sharing a lock with one runs `async` |
 | Windows ends the session under the app | The app aborts at every shutdown | **This fired** (until 2026-11-11): tao destroys its loop on WM_ENDSESSION and the next message panicked. The app ends its own process first; reproduced and verified by sending WM_ENDSESSION |
-| A hang with nothing on screen | No trace, and no way out but Windows' own | **This fired** (2026-11-23, unexplained, not reproduced under a watchdog). The main-thread probe runs whatever is shown and writes a hang's start, length and the command in flight; Stop ReviewGlass ends a hung app from the Start Menu |
+| A hang with nothing on screen | No trace, and no way out but Windows' own | **This fired** (2026-11-23, not reproduced under a watchdog). An audit on 2026-12-25 found a defect that could cause it - the diff loop's locks held across git while the main thread waited for them - and fixed it; that it was the cause is an inference, about 60 % by the engineer's estimate, not proven. The main-thread probe runs whatever is shown and writes a hang's start, length and the command in flight; Stop ReviewGlass ends a hung app from the Start Menu |
 | A library's own colours collide with ReviewGlass's marks | A mark reads as its opposite | **This fired** (2026-11-23): diff2html's yellow for a changed line beside ReviewGlass's yellow for the latest edit, and its light scheme in the dark theme (1.01-1.09:1). One meaning per colour, the library's colours mapped onto it, contrast measured in both themes |
+| A child process or a driver does not answer | The app hangs with it | The rule: no lock across anything that leaves the process. A git call ends at 30 s; a capture starts off the main thread, and its stop is waited for one second at most (2026-12-25) |
+| The app restarts itself in a loop | Windows flash up for ever, or a dead app looks alive | At most three self-restarts in 30 minutes, counted in a file that outlives the process; then the tray and a notification say that the windows have stopped (`adr.rg.042`). Unit tested; no process was killed on a running app |
+| The dock's window is subclassed to hear of a changed screen | A fault there is a fault in the dock's own messages | tao passes on neither message, so there was no smaller way. The hook only signals, and the work is done later (`adr.rg.041`). Not yet observed with a real monitor change |
+| The Claude app's second window is not what was assumed | A lock stays while the glass reads another window | The rule needs a window with a caption and no owner; none was open to measure. If a popped-out one is different, the behaviour is what it was before (`adr.rg.033`, amended) |
+| The new look is wrong to the eye that uses it | The tool is worse where it was calm | The bars follow the theme and the halo stands still; contrast is measured, the look is not. `adr.rg.044` stays proposed until the owner has seen it |
 | The name is shared with unrelated products | A visitor finds someone else | Accepted (D4): the description and tagline say "for Claude Code"; the research is kept |
 | Scope creep into an IDE | Project never ships | Non-goals in 2.2 are binding |
 
@@ -1208,8 +1353,11 @@ rather than quietly dropped, and it should not stand in the README unexamined.
 - ReviewGlass is a read surface. It never writes into a session, a repository or a
   transcript.
 - P0-P2, P4, P4b, P4c and P6 are done and P3 is built. P9 has its privacy line and
-  recorder and waits on another means (7); P7's update model is decided (D10); P6 with a
-  real backend, P5, the rest of P7 and P8 wait.
+  recorder and waits on another means (7); P7 has its last step left (7); P6 with a real
+  backend, P5 and P8 wait.
+- No lock is held across anything that leaves the process: a window, UI Automation, a
+  child process, a file someone else owns.
+- A page is looked at with the harness first (6.4); the gates are run on the merged tree.
 - A hang is read from the stall log's `main ... hang` lines before anything is guessed;
   a hung app is ended with Stop ReviewGlass, never by guessing which `msedgewebview2.exe`
   is ours.
