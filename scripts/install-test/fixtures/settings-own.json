@@ -1,0 +1,21 @@
+{
+  "zeta": 1,
+  "model": "opus",
+  "statusLine": {
+    "type": "command",
+    "command": "echo my-own-line",
+    "padding": 1
+  },
+  "permissions": {
+    "deny": ["Read(./.env)"],
+    "allow": ["Bash(git status)"]
+  },
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "echo stopped" }] }],
+    "PostToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "echo user-hook" }] }
+    ]
+  },
+  "alpha": { "b": 2, "a": 1 },
+  "theme": "dark"
+}

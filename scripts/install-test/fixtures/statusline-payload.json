@@ -1,0 +1,7 @@
+{
+  "session_id": "install-test-session",
+  "cwd": "C:\\work\\proj",
+  "model": { "display_name": "Opus" },
+  "context_window": { "used_percentage": 5.4 },
+  "rate_limits": { "five_hour": { "used_percentage": 7.0 } }
+}

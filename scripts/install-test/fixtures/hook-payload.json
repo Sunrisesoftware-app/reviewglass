@@ -1,0 +1,12 @@
+{
+  "session_id": "install-test-session",
+  "cwd": "C:\\work\\proj",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_use_id": "toolu_installtest",
+  "tool_input": {
+    "file_path": "C:\\work\\proj\\a.txt",
+    "old_string": "do-not-store-me",
+    "new_string": "do-not-store-me-either"
+  }
+}
