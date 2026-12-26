@@ -152,7 +152,8 @@ the two collectors to `~/.reviewglass/bin/` and merge this into
 A release is a tag: `pnpm version:set <version>`, commit, push, then
 `git tag v<version>` and push the tag. The release workflow checks that the tag is the
 version, runs every check CI runs, builds the installer and makes a draft release with
-the installer, its SHA-256 and winget's manifests; the draft is published by hand.
+the installer, its SHA-256 and winget's manifests; the draft is published by hand, after
+[`scripts/install-test`](scripts/install-test/README.md) has run it on a clean Windows.
 
 Keep these in mind when you set it up:
 
