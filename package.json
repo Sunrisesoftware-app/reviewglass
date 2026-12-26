@@ -1,6 +1,6 @@
 {
   "name": "reviewglass",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Desktop companion for AI-assisted coding sessions: magnifier glass, session and quota panel, live diff.",
   "type": "module",
   "scripts": {
