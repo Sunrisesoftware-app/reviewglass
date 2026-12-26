@@ -306,6 +306,7 @@ pub fn run() {
             integration::integration_connect,
             integration::integration_disconnect,
             about::about_open_releases,
+            about::about_open_licence,
             stall::stall_note,
             stall::stall_log_state,
             stall::stall_log_show,

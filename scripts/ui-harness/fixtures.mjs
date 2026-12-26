@@ -325,7 +325,15 @@ export const scenarios = [
   scenario("drawer-explain-confirm", "dock", WIDE, { dock_state: drawer("diff"), explain_settings: explainOn, explain_run: explainConfirm }, { act: click(".rg-explain") }),
   scenario("drawer-picture-note", "dock", DRAWER, { dock_state: drawer("diff") }, { act: click(".shoot") }),
   scenario("drawer-settings", "dock", DRAWER, { dock_state: drawer("settings") }),
-  scenario("drawer-settings-bottom", "dock", DRAWER, { dock_state: drawer("settings") }, { act: click("nav button", "About") }),
+  scenario("drawer-settings-bottom", "dock", DRAWER, { dock_state: drawer("settings") }, {
+    act: click("nav button", "About"),
+    presses: [[".licences button:first-of-type", "about_open_licence"], [".licences button:last-of-type", "about_open_licence"]],
+  }),
+  // A copy of the program without the package's files beside it.
+  scenario("drawer-settings-no-licence-file", "dock", DRAWER, { dock_state: drawer("settings") }, {
+    act: `${click("nav button", "About")}; ${click(".licences button", "Third-party")}; setTimeout(() => document.querySelector("#set-about .bad").scrollIntoView(), 200)`,
+    errors: { about_open_licence: "THIRD-PARTY-NOTICES.txt is not beside this ReviewGlass (D:\\tools\\reviewglass). The project's page on GitHub has it." },
+  }),
   scenario("drawer-settings-measurements", "dock", DRAWER, { dock_state: drawer("settings") }, { act: click("nav button", "Measurements") }),
   scenario("drawer-settings-connected-tall", "dock", [640, 2600], { dock_state: drawer("settings"), integration_state: stale }),
   // Every part at once: not connected, another copy at start, both Explain backends, recording.
