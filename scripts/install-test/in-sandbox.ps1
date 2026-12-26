@@ -162,6 +162,7 @@ function New-PathTable([string]$UserHome, [string]$Local, [string]$Roaming) {
         Claude    = "$UserHome\.claude"
         Settings  = "$UserHome\.claude\settings.json"
         Backup    = "$UserHome\.claude\settings.json.bak-reviewglass"
+        Last      = "$UserHome\.claude\settings.json.bak-reviewglass-last"
         Data      = "$UserHome\.reviewglass"
         Bin       = "$UserHome\.reviewglass\bin"
         Stall     = "$UserHome\.reviewglass\stall.log"
@@ -208,6 +209,9 @@ function Get-Relative([string]$Dir) {
 # then not a failure.
 function Seen([bool]$Ok, $Observed, [string]$Known = '') { @{ Ok = $Ok; Observed = [string]$Observed; Known = $Known } }
 
+# A difference that is known only of versions before the one it was fixed in.
+function Get-KnownBefore([string]$FixedIn, [string]$What) { if ((Compare-AppVersion $Job.version $FixedIn) -lt 0) { "$What; fixed in $FixedIn" } else { '' } }
+
 function Step([string]$Id, [string]$Title, [string]$Basis, [string]$Ref, [string]$Expected, [scriptblock]$Body, [switch]$Note) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $why = ''
@@ -238,11 +242,11 @@ function Save-Evidence([string]$Name) {
     Assert-Allowed 'save the evidence' $OutDir
     $dir = Join-Path $OutDir "evidence\$Name"
     New-Item -ItemType Directory -Force $dir | Out-Null
-    foreach ($f in $P.Stall, $P.Panic, $P.Record, $P.Reconnect, $P.Restore, $P.Settings, $P.Backup, $P.Config) {
+    foreach ($f in $P.Stall, $P.Panic, $P.Record, $P.Reconnect, $P.Restore, $P.Settings, $P.Backup, $P.Last, $P.Config) {
         if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination $dir -Force -ErrorAction SilentlyContinue }
     }
     $reg = [ordered]@{
-        Uninstall = Get-RegTable $RG.UninstallKey; InstallKey = Get-RegTable $RG.InstallKey
+        Uninstall = Get-RegTable $RG.UninstallKey; InstallKey = Get-RegTable (Get-InstallKey '0.2.1'); OldInstallKey = Get-RegTable (Get-InstallKey '0.2.0')
         Run = Get-RegValue $RG.RunKey $RG.Product
         StartupApproved = [string](@(Get-RegValue $RG.ApprovedKey $RG.Product) -join ' ')
     }
@@ -259,12 +263,12 @@ function Install-Silent([string]$Path) { Assert-Allowed "install $Path" (@($Path
 
 # The uninstall command Windows has, with the silent switch winget and Settings would add.
 # NSIS copies itself to the temp folder and returns at once, so the end is waited for.
-function Uninstall-Silent {
+function Uninstall-Silent([string]$Also = '') {
     Assert-Allowed 'uninstall ReviewGlass' @($P.Values)
     $entry = Get-RegTable $RG.UninstallKey
     if ($null -eq $entry) { throw 'there is no uninstall entry' }
     $u = Split-CommandLine $entry['UninstallString']
-    $code = Invoke-Program $u.Program ($u.Arguments + ' /S').Trim() 120
+    $code = Invoke-Program $u.Program ("$($u.Arguments) $Also".Trim() + ' /S').Trim() 120
     $gone = Wait-Until { $null -eq (Get-RegTable $RG.UninstallKey) -and -not (Test-Path -LiteralPath $u.Program) -and @(Get-InstallerProcess).Count -eq 0 } 120
     if (-not $gone) { throw "the uninstaller (exit $code) had not finished after 120 s" }
     $code
@@ -313,7 +317,7 @@ function Reset-Profile {
         [void](Wait-Until { Remove-Tree $d; -not (Test-Path -LiteralPath $d) } 20)
         if (Test-Path -LiteralPath $d) { throw "could not clear $d" }
     }
-    Remove-RegTree $RG.InstallKey
+    foreach ($v in '0.2.0', '0.2.1') { Remove-RegTree (Get-InstallKey $v) }
     Remove-RegValue $RG.RunKey $RG.Product
     Remove-RegValue $RG.ApprovedKey $RG.Product
 }
@@ -342,16 +346,29 @@ function Invoke-Wizard([string]$Path, [string]$Choice, [int]$TimeoutS = 420) {
 
 function Get-Integration { Invoke-AppCommand 'integration_state' $null }
 function Format-Integration($s) {
-    "settings=$($s.settings) status_line=$($s.status_line.kind) hook=$($s.hook) connected=$($s.connected) chained=$($s.chained) backup=$($s.backup_exists) collectors=" + (@($s.collectors | ForEach-Object { "$($_.name):installed=$($_.installed),shipped=$($_.shipped),current=$($_.current)" }) -join ' ')
+    "settings=$($s.settings) status_line=$($s.status_line.kind) hook=$($s.hook) connected=$($s.connected) chained=$($s.chained) backup=$($s.backup_exists) last=$($null -ne $s.last_backup_path) collectors=" + (@($s.collectors | ForEach-Object { "$($_.name):installed=$($_.installed),shipped=$($_.shipped),current=$($_.current)" }) -join ' ')
 }
 function Format-Autostart($s) { "kind=$($s.kind) path=$($s.path) path_exists=$($s.path_exists) off_in_windows=$($s.off_in_windows)" }
+
+# The two copies beside settings.json, in words.
+function Format-Copy([string]$Own) {
+    $say = { param($t) if ($null -eq $t) { 'absent' } elseif ($t -ceq $Own) { 'the user''s file' } elseif ($t -match 'reviewglass-') { "a file with ReviewGlass's entries, $($t.Length) characters" } else { "another file, $($t.Length) characters" } }
+    "bak-reviewglass: $(& $say (Read-Text $P.Backup)); bak-reviewglass-last: $(& $say (Read-Text $P.Last))"
+}
 
 function Get-Fixture([string]$Name) { [IO.File]::ReadAllText((Join-Path $InDir "fixtures\$Name")) }
 
 # Everything a scenario checks after an install, whichever way it was made.
 function Test-Install([string]$S, [string]$Version, [bool]$DesktopLink) {
-    Step "$S.files" 'The install folder' 'source' 'installer.nsi Section Install; tauri.conf.json bundle' 'reviewglass.exe, both collectors, uninstall.exe; LICENSE and THIRD-PARTY-NOTICES after 0.2.0; nothing else' {
+    Step "$S.files" 'The install folder' 'source' 'installer.nsi Section Install; tauri.conf.json bundle' 'reviewglass.exe, both collectors, uninstall.exe; after 0.2.0 LICENSE.txt and THIRD-PARTY-NOTICES.txt; nothing else' {
         $t = Test-InstalledFile (Get-Relative $P.Install) $Version; Seen $t.Ok $t.Observed
+    }
+    if ((Compare-AppVersion $Version '0.2.0') -gt 0) {
+        # Checked as files: opening them needs Notepad, which the sandbox may not have.
+        Step "$S.licence" 'The files Settings > About opens' 'readme' 'README "What is in the package"; about.rs LicenceFile::name' 'LICENSE.txt with the Apache licence, THIRD-PARTY-NOTICES.txt with other licences'' texts' {
+            $own = [string](Read-Text "$($P.Install)\LICENSE.txt"); $others = [string](Read-Text "$($P.Install)\THIRD-PARTY-NOTICES.txt")
+            Seen ($own -match 'Apache License' -and $others -match 'MIT') "LICENSE.txt $($own.Length) characters, THIRD-PARTY-NOTICES.txt $($others.Length)"
+        }
     }
     Step "$S.version" 'The installed exe is this version' 'known' 'Cargo.toml version' "ProductVersion $Version" {
         $v = Get-ExeVersion "$($P.Install)\$($RG.Exe)"; Seen ($v -eq $Version) $v
@@ -366,7 +383,7 @@ function Test-Install([string]$S, [string]$Version, [bool]$DesktopLink) {
         if ($null -eq $l) { return Seen $false 'no such entry' }
         Seen ($l.Target -eq "$($P.Install)\$($RG.Exe)" -and -not $l.Arguments) "$($l.Target) $($l.Arguments)"
     }
-    Step "$S.stop" 'The Start Menu entry Stop ReviewGlass' 'source' 'src-tauri/windows/hooks.nsh:29' 'taskkill.exe /IM reviewglass.exe /F /T, with ReviewGlass''s icon' {
+    Step "$S.stop" 'The Start Menu entry Stop ReviewGlass' 'source' 'src-tauri/windows/hooks.nsh' 'taskkill.exe /IM reviewglass.exe /F /T, with ReviewGlass''s icon' {
         $l = Get-LinkInfo "$($P.Menu)\Stop ReviewGlass.lnk"
         if ($null -eq $l) { return Seen $false 'no such entry' }
         Seen ($l.Target -match '\\(System32|SysWOW64)\\taskkill\.exe$' -and $l.Arguments -eq "/IM $($RG.Exe) /F /T" -and $l.Icon -like "$($P.Install)\$($RG.Exe)*") "$($l.Target) $($l.Arguments); icon $($l.Icon)"
@@ -378,11 +395,11 @@ function Test-Install([string]$S, [string]$Version, [bool]$DesktopLink) {
 }
 
 # Everything that must be gone, and what stays, after an uninstall.
-function Test-Uninstall([string]$S, [string]$UserSettings) {
+function Test-Uninstall([string]$S, [string]$UserSettings, [string]$Connected) {
     Step "$S.files" 'The install folder is gone' 'source' 'installer.nsi Section Uninstall' "no $($P.Install)" {
         $n = @(Get-Relative $P.Install); Seen (-not (Test-Path -LiteralPath $P.Install)) $(if (Test-Path -LiteralPath $P.Install) { "still there with: $(Join-OrNone $n)" } else { 'gone' })
     }
-    Step "$S.links" 'The shortcuts are gone' 'source' 'installer.nsi Section Uninstall; hooks.nsh:42' 'neither Start Menu entry, no desktop shortcut' {
+    Step "$S.links" 'The shortcuts are gone' 'source' 'installer.nsi Section Uninstall; hooks.nsh' 'neither Start Menu entry, no desktop shortcut' {
         $left = @("$($P.Menu)\ReviewGlass.lnk", "$($P.Menu)\Stop ReviewGlass.lnk", "$($P.Desktop)\ReviewGlass.lnk" | Where-Object { Test-Path -LiteralPath $_ })
         Seen ($left.Count -eq 0) (Join-OrNone $left)
     }
@@ -404,15 +421,20 @@ function Test-Uninstall([string]$S, [string]$UserSettings) {
     Step "$S.kept" 'The spool and the log are kept' 'source' 'adr.rg.038: "leaves the spool and the logs"' 'spool and stall.log in ~/.reviewglass' {
         $n = @(Get-Name $P.Data); Seen ($n -contains 'spool' -and $n -contains 'stall.log') (Join-OrNone $n)
     }
-    Step "$S.left" 'What else is left in ~/.reviewglass' 'readme' 'README "Uninstalling": "keeps only its logs and the spool"' 'nothing but the spool and the logs' {
-        $v = Get-ResidueVerdict (Get-Name $P.Data)
-        $known = if ($v.Unknown.Count -eq 0) { 'README gap: the uninstaller''s markers stay (integration.rs:623, autostart.rs:316)' } else { '' }
-        Seen $v.Ok "besides them: $(Join-OrNone $v.Beyond)" $known
+    Step "$S.left" 'What is left in ~/.reviewglass' 'readme' 'README "Uninstalling", first point' 'nothing but the logs, the spool, measurements, reconnect.json, autostart-restore.json, restarts.json' {
+        $n = @(Get-Name $P.Data); $odd = @(Get-UnnamedResidue $n); Seen ($odd.Count -eq 0) "there: $(Join-OrNone $n); not named: $(Join-OrNone $odd)"
     }
-    Step "$S.outside" 'What is left elsewhere' 'readme' 'README "What runs on your machine": web views'' data in %LOCALAPPDATA%, everything else under ~/.reviewglass' 'nothing but the web views'' data' {
-        $left = @($P.Config, $P.Backup | Where-Object { Test-Path -LiteralPath $_ })
-        if ($null -ne (Get-RegTable $RG.InstallKey)) { $left += "HKCU\$($RG.InstallKey)" }
-        Seen ($left.Count -eq 0) (Join-OrNone $left) 'README gap: the app''s config.json, the settings backup and the installer''s key stay, and no text says so'
+    Step "$S.outside" 'What is left elsewhere' 'readme' 'README "Uninstalling", second and third points' 'the app''s settings, the web views'' data, HKCU\Software\Sunrise Software Oy and the copies of settings.json; nothing else of ReviewGlass''s' {
+        $may = @($P.Data, $P.Claude, $P.Web, (Split-Path $P.Config), 'HKCU\Software\Sunrise Software Oy')
+        $new = @((Get-Snapshot).Keys | Where-Object { -not $Before.ContainsKey($_) -and $_ -match 'reviewglass|sunrise|\\\.claude$|^Run\\' } | Sort-Object)
+        $odd = @($new | Where-Object { $may -notcontains $_ })
+        $odd += @(Get-Name $P.Claude | Where-Object { @('settings.json', (Split-Path $P.Backup -Leaf), (Split-Path $P.Last -Leaf)) -notcontains $_ } | ForEach-Object { ".claude\$_" })
+        $old = if ($odd.Count -eq 1 -and $odd[0] -eq 'HKCU\Software\sunrisesoftware') { Get-KnownBefore '0.2.1' 'the installer''s key goes by another publisher' }
+        Seen ($odd.Count -eq 0) "there: $(Join-OrNone $new); beside settings.json: $(Join-OrNone (Get-Name $P.Claude)); not named: $(Join-OrNone $odd)" $old
+    }
+    Step "$S.copies" 'The copies of settings.json' 'readme' 'README "Installing" 3; integration.rs keep_backup' 'bak-reviewglass still the user''s own from before Connect; bak-reviewglass-last the connected file' {
+        $b = Read-Text $P.Backup; $l = Read-Text $P.Last
+        Seen ($b -ceq $UserSettings -and $null -ne $l -and $l -ceq $Connected) (Format-Copy $UserSettings) (Get-KnownBefore '0.2.1' 'the connected file is written over the backup')
     }
 }
 
@@ -475,8 +497,8 @@ function Get-Snapshot {
 
 function Invoke-ScenarioA {
     Test-Install 'A' $Job.version $true
-    Step 'A.places' 'Nothing is written anywhere else' 'source' 'installer.nsi; adr.rg.038: the installer places files only' 'the install folder, the shortcuts, the uninstall entry, HKCU\Software\sunrisesoftware; no Run value, no ~/.claude, no ~/.reviewglass' {
-        $may = @($P.Install, "$($P.Menu)\ReviewGlass.lnk", "$($P.Menu)\Stop ReviewGlass.lnk", "$($P.Desktop)\ReviewGlass.lnk", 'HKCU\Software\sunrisesoftware', 'Uninstall\ReviewGlass')
+    Step 'A.places' 'Nothing is written anywhere else' 'source' 'installer.nsi; adr.rg.038: the installer places files only' 'the install folder, the shortcuts, the uninstall entry, the publisher''s key in HKCU\Software; no Run value, no ~/.claude, no ~/.reviewglass' {
+        $may = @($P.Install, "$($P.Menu)\ReviewGlass.lnk", "$($P.Menu)\Stop ReviewGlass.lnk", "$($P.Desktop)\ReviewGlass.lnk", "HKCU\Software\$(Get-Publisher $Job.version)", 'Uninstall\ReviewGlass')
         $new = @((Get-Snapshot).Keys | Where-Object { -not $Before.ContainsKey($_) -and $may -notcontains $_ } | Sort-Object)
         # Windows makes things of its own meanwhile; only what could be ours is judged.
         $ours = @($new | Where-Object { $_ -match 'reviewglass|sunrise|\\\.claude$|^Run\\' })
@@ -488,30 +510,40 @@ function Invoke-ScenarioB {
     Step 'B.start' 'It starts from the Start Menu' 'known' 'adr.rg.015: one process' 'one reviewglass.exe, from the install folder, its page answering' {
         Start-App; $a = @(Get-AppProcess); Seen ($a.Count -eq 1 -and $a[0].Path -eq "$($P.Install)\$($RG.Exe)") "$(Join-OrNone @($a | ForEach-Object { "$($_.Id) $($_.Path)" })); started by $StartedBy"
     }
-    Step 'B.log' 'The start''s lines in the stall log' 'source' 'stall.rs:293, revive.rs:135' "start build=$($Job.version) <commit>, webview watching=N of=N" {
+    Step 'B.log' 'The start''s lines in the stall log' 'source' 'stall.rs spawn, revive.rs watch_all' "start build=$($Job.version) <commit>, webview watching=N of=N" {
         $s = Get-LastStart (Read-Line $P.Stall)
         Seen ($s.Version -eq $Job.version -and $s.Watching -gt 0 -and $s.Watching -eq $s.Of) "build=$($s.Version) $($s.Commit), watching=$($s.Watching) of=$($s.Of)"
     }
-    Step 'B.first' 'The first start opens Settings, once' 'source' 'lib.rs:104 spawn_integration_check' 'the drawer open on settings; integration.offered in config.json' {
+    Step 'B.first' 'The first start opens Settings, once' 'source' 'lib.rs spawn_integration_check' 'the drawer open on settings; integration.offered in config.json' {
         [void](Wait-Until { (Invoke-AppCommand 'dock_state' $null).open } 15)
         $d = Invoke-AppCommand 'dock_state' $null; $c = Read-Text $P.Config
         $offered = $false; if ($c) { $offered = (Read-JsonText $c).integration.offered }
         Seen ($d.open -and $d.drawer_tab -eq 'settings' -and $offered) "open=$($d.open) tab=$($d.drawer_tab) offered=$offered"
     }
-    Step 'B.nobin' 'No collector is placed before Connect' 'source' 'integration.rs:523 refresh_collectors(only_installed)' 'no ~/.reviewglass/bin, no ~/.claude' {
+    Step 'B.nobin' 'No collector is placed before Connect' 'source' 'integration.rs refresh_collectors(only_installed)' 'no ~/.reviewglass/bin, no ~/.claude' {
         $there = @($P.Bin, $P.Claude | Where-Object { Test-Path -LiteralPath $_ }); Seen ($there.Count -eq 0) (Join-OrNone $there)
     }
     Step 'B.second' 'A second start is not a second process' 'known' 'adr.rg.015' 'the same one process 8 s later' {
         $id = @(Get-AppProcess)[0].Id; Open-ShellItem "$($P.Menu)\ReviewGlass.lnk"; Start-Sleep -Seconds 8
         $a = @(Get-AppProcess); Seen ($a.Count -eq 1 -and $a[0].Id -eq $id) "was $id, now $(Join-OrNone @($a | ForEach-Object { $_.Id }))"
     }
-    Step 'B.stop' 'Stop ReviewGlass ends it, web views too, and it stays ended' 'source' 'hooks.nsh:29; revive.rs restarts the app only from inside it' 'none left, and none 6 s later' {
-        Stop-App; Start-Sleep -Seconds 6; $a = @(Get-AppProcess); Seen ($a.Count -eq 0) "$($a.Count) reviewglass.exe"
+    Step 'B.stop' 'Stop ReviewGlass ends it, web views too, and it stays ended' 'source' 'hooks.nsh; revive.rs restarts the app only from inside it' 'none left, and none 6 s later; no quit line, because it is ended from outside' {
+        $n = @(Read-Line $P.Stall).Count; Stop-App; Start-Sleep -Seconds 6; $a = @(Get-AppProcess); $q = @(Get-QuitSource (Read-Line $P.Stall) $n)
+        Seen ($a.Count -eq 0 -and $q.Count -eq 0) "$($a.Count) reviewglass.exe; quit lines: $(Join-OrNone $q)"
     }
-    Step 'B.again' 'A later start opens nothing by itself' 'source' 'lib.rs:112, adr.rg.018' 'the drawer closed, the glass hidden' {
+    Step 'B.again' 'A later start opens nothing by itself' 'source' 'lib.rs spawn_integration_check, adr.rg.018' 'the drawer closed, the glass hidden' {
         Start-App; Start-Sleep -Seconds 3; $d = Invoke-AppCommand 'dock_state' $null; $g = Invoke-AppCommand 'glass_state' $null
         Seen (-not $d.open -and -not $g.visible) "drawer open=$($d.open), glass visible=$($g.visible)"
     }
+    Step 'B.quit' 'Quit from the dock ends it and says so in the stall log' 'source' 'glass.rs app_quit; tray.rs quit_app' 'no process, and quit by=dock-button' {
+        $n = @(Read-Line $P.Stall).Count
+        # The page ends with the app, so its answer may never come.
+        $answer = 'answered'; try { [void](Invoke-AppCommand 'app_quit' $null) } catch { $answer = $_.Exception.Message }
+        $gone = Wait-Until { @(Get-AppProcess).Count -eq 0 } 20; $q = @(Get-QuitSource (Read-Line $P.Stall) $n)
+        $old = if ($gone -and $q.Count -eq 0) { Get-KnownBefore '0.2.1' 'a quit leaves no line' }
+        Seen ($gone -and ($q -join ',') -eq 'dock-button') "ended: $gone; quit lines: $(Join-OrNone $q); the page: $answer" $old
+    }
+    Step 'B.back' 'It starts again after a quit' 'known' 'adr.rg.015' 'one process' { Start-App; $a = @(Get-AppProcess); Seen ($a.Count -eq 1) "$($a.Count) process" }
     Step 'B.panic' 'No panic' 'known' 'lib.rs install_panic_log' 'no panic.log' { $t = Read-Text $P.Panic; Seen ($null -eq $t) $(if ($t) { $t } else { 'none' }) }
 }
 
@@ -519,37 +551,37 @@ function Connect-App([string]$Existing) { Invoke-AppCommand 'integration_connect
 
 function Invoke-ScenarioC {
     $own = Get-Fixture 'settings-own.json'
-    Step 'C.none' 'Without Claude Code' 'source' 'integration.rs:441 state_at' 'settings absent, no status line, no hook, not connected; both collectors shipped, none installed' {
+    Step 'C.none' 'Without Claude Code' 'source' 'integration.rs state_at' 'settings absent, no status line, no hook, not connected; both collectors shipped, none installed' {
         $s = Get-Integration
         $c = @($s.collectors)
         Seen ($s.settings -eq 'absent' -and $s.status_line.kind -eq 'none' -and -not $s.hook -and -not $s.connected -and $c.Count -eq 2 -and @($c | Where-Object { $_.shipped -and -not $_.installed }).Count -eq 2) (Format-Integration $s)
     }
-    Step 'C.own' 'With settings of the user''s own' 'source' 'integration.rs:182 status_line_state' 'settings ok, status line other: echo my-own-line' {
+    Step 'C.own' 'With settings of the user''s own' 'source' 'integration.rs status_line_state' 'settings ok, status line other: echo my-own-line' {
         Write-Text $P.Settings $own; $s = Get-Integration
         Seen ($s.settings -eq 'ok' -and $s.status_line.kind -eq 'other' -and $s.status_line.command -eq 'echo my-own-line' -and -not $s.connected) "$(Format-Integration $s) command=$($s.status_line.command)"
     }
-    Step 'C.chain' 'Connect, keeping the user''s status line' 'source' 'integration.rs:542 connect_at' 'connected and chained; both collectors in ~/.reviewglass/bin, the same as the shipped' {
+    Step 'C.chain' 'Connect, keeping the user''s status line' 'source' 'integration.rs connect_at' 'connected and chained; both collectors in ~/.reviewglass/bin, the same as the shipped' {
         $s = Connect-App 'chain'
         Seen ($s.connected -and $s.chained -and @($s.collectors | Where-Object { $_.installed -and $_.current }).Count -eq 2) (Format-Integration $s)
     }
-    Step 'C.written' 'What Connect wrote' 'source' 'integration.rs:249 plan_connect; adr.rg.038' 'every key of the user''s own, in its place; ReviewGlass''s status line and one more PostToolUse group, forward slashes' {
+    Step 'C.written' 'What Connect wrote' 'source' 'integration.rs plan_connect; adr.rg.038' 'every key of the user''s own, in its place; ReviewGlass''s status line and one more PostToolUse group, forward slashes' {
         $w = @(Test-ConnectedSetting $own (Read-Text $P.Settings) $P.Bin); Seen ($w.Count -eq 0) $(if ($w.Count) { $w -join '; ' } else { "keys: $((Get-JsonKey (Read-Text $P.Settings)) -join ', ')" })
     }
-    Step 'C.backup' 'The backup' 'readme' 'README "Installing" 3' 'settings.json.bak-reviewglass, byte for byte the file before Connect' {
-        $b = Read-Text $P.Backup; Seen ($b -ceq $own) $(if ($null -eq $b) { 'no backup' } else { "$($b.Length) characters, the user's file has $($own.Length)" })
+    Step 'C.backup' 'The copy from before Connect' 'readme' 'README "Installing" 3' 'settings.json.bak-reviewglass, byte for byte the file before Connect; no -last' {
+        Seen ((Read-Text $P.Backup) -ceq $own -and $null -eq (Read-Text $P.Last)) (Format-Copy $own)
     }
-    Step 'C.line' 'The status line collector, chained' 'source' 'bin/statusline.rs:40 CHAIN_TIMEOUT, :173 shell_for' 'prints my-own-line, exit 0 (the user''s command has 1.5 s, through PowerShell where there is no Git Bash)' {
+    Step 'C.line' 'The status line collector, chained' 'source' 'bin/statusline.rs CHAIN_TIMEOUT, shell_for' 'prints my-own-line, exit 0 (the user''s command has 1.5 s, through PowerShell where there is no Git Bash)' {
         # The first PowerShell of a new machine is slow; the third is what a user has.
         $tries = foreach ($i in 1..3) { $r = Invoke-Collector "$($P.Bin)\reviewglass-statusline.exe" (Get-Fixture 'statusline-payload.json'); $r.Text = $r.Output.Trim(); $r; if ($r.Text -eq 'my-own-line') { break } }
         $last = @($tries)[-1]
         Seen ($last.ExitCode -eq 0 -and $last.Text -eq 'my-own-line') (@($tries | ForEach-Object { "'$($_.Text)' exit $($_.ExitCode) in $($_.Ms) ms" }) -join '; then ')
     }
-    Step 'C.record' 'The session record in the spool' 'source' 'bin/statusline.rs:124 store' '~/.reviewglass/spool/sessions/install-test-session.json with the payload' {
+    Step 'C.record' 'The session record in the spool' 'source' 'bin/statusline.rs store' '~/.reviewglass/spool/sessions/install-test-session.json with the payload' {
         $t = Read-Text "$($P.Data)\spool\sessions\install-test-session.json"
         if ($null -eq $t) { return Seen $false 'no record' }
         $j = Read-JsonText $t; Seen ($j.observed_at_ms -gt 0 -and $j.status.session_id -eq 'install-test-session') "observed_at_ms=$($j.observed_at_ms) session_id=$($j.status.session_id)"
     }
-    Step 'C.hook' 'The hook collector' 'source' 'bin/hook.rs:19 "Print nothing", :16 "Never store content"' 'exit 0, prints nothing, one event file naming the path and holding none of the edit' {
+    Step 'C.hook' 'The hook collector' 'source' 'bin/hook.rs: "Print nothing", "Never store content"' 'exit 0, prints nothing, one event file naming the path and holding none of the edit' {
         $r = Invoke-Collector "$($P.Bin)\reviewglass-hook.exe" (Get-Fixture 'hook-payload.json')
         $f = @(Get-Name "$($P.Data)\spool\events" | Where-Object { $_ -like '*-toolu_installtest.json' })
         if ($f.Count -ne 1) { return Seen $false "exit $($r.ExitCode), $($f.Count) event files" }
@@ -560,35 +592,57 @@ function Invoke-ScenarioC {
         $a = Invoke-Collector "$($P.Bin)\reviewglass-statusline.exe" 'not json'; $b = Invoke-Collector "$($P.Bin)\reviewglass-hook.exe" ''
         Seen ($a.ExitCode -eq 0 -and $a.Output.Trim() -and $b.ExitCode -eq 0) "status line exit $($a.ExitCode) '$($a.Output.Trim())', hook exit $($b.ExitCode)"
     }
-    Step 'C.refresh' 'A start replaces a collector that differs' 'source' 'lib.rs:108; adr.rg.038' 'the hook collector is the shipped one again, no .old or .new beside it' {
+    Step 'C.refresh' 'A start replaces a collector that differs' 'source' 'lib.rs spawn_integration_check; adr.rg.038' 'the hook collector is the shipped one again, no .old or .new beside it' {
         Stop-App; Write-Text "$($P.Bin)\reviewglass-hook.exe" 'an older one'; Start-App
         $same = { (Get-FileHash -LiteralPath "$($P.Bin)\reviewglass-hook.exe").Hash -eq (Get-FileHash -LiteralPath "$($P.Install)\reviewglass-hook.exe").Hash }
         $ok = Wait-Until $same 15; $n = @(Get-Name $P.Bin); Seen ($ok -and $n.Count -eq 2) "same as shipped: $ok; bin holds $(Join-OrNone $n)"
     }
-    Step 'C.back' 'Disconnect' 'source' 'integration.rs:308 plan_disconnect' 'the user''s content and order again; the record gone; the collectors left' {
+    # What Disconnect finds, to be told from what it leaves.
+    $script:Found = Read-Text $P.Settings
+    Step 'C.back' 'Disconnect' 'source' 'integration.rs plan_disconnect' 'the user''s content and order again; the record gone; the collectors left' {
         $s = Invoke-AppCommand 'integration_disconnect' $null; $c = Compare-JsonText $own (Read-Text $P.Settings)
         Seen (-not $s.connected -and $c.SameContent -and $c.SameOrder -and -not (Test-Path -LiteralPath $P.Record) -and @(Get-Name $P.Bin).Count -eq 2) "same content: $($c.SameContent), same order: $($c.SameOrder), record left: $(Test-Path -LiteralPath $P.Record), bin: $(Join-OrNone (Get-Name $P.Bin))"
     }
-    Step 'C.backup2' 'The backup after Disconnect' 'readme' 'README "Installing" 3: "keep your Claude Code settings as settings.json.bak-reviewglass"' 'still the user''s file from before Connect' {
-        $b = Read-Text $P.Backup; $was = $b -match 'reviewglass-statusline'
-        Seen ($b -ceq $own) $(if ($was) { 'the file as it was while connected' } elseif ($null -eq $b) { 'no backup' } else { 'another content' }) $(if ($was) { 'integration.rs:584 writes the connected file over the backup' })
+    $overwrites = 'Disconnect writes the connected file over the backup'
+    Step 'C.backup2' 'The copies after Disconnect' 'readme' 'README "Installing" 3; integration.rs keep_backup' 'bak-reviewglass still the file from before Connect; -last the file Disconnect found' {
+        Seen ((Read-Text $P.Backup) -ceq $own -and $null -ne $Found -and (Read-Text $P.Last) -ceq $Found) (Format-Copy $own) (Get-KnownBefore '0.2.1' $overwrites)
     }
-    Step 'C.replace' 'Connect, replacing the user''s status line' 'source' 'integration.rs:267' 'connected, not chained; the collector prints ReviewGlass''s line' {
+    $script:Now = Read-Text $P.Settings
+    Step 'C.replace' 'Connect again, replacing the user''s status line' 'source' 'integration.rs plan_connect' 'connected, not chained; the collector prints ReviewGlass''s line' {
         $s = Connect-App 'replace'; $r = Invoke-Collector "$($P.Bin)\reviewglass-statusline.exe" (Get-Fixture 'statusline-payload.json')
         $dot = " $([char]0xB7) "; $want = 'proj', 'Opus', 'ctx 5%', '5h 7%' -join $dot
         Seen ($s.connected -and -not $s.chained -and $r.ExitCode -eq 0 -and $r.Output.Trim() -ceq $want) "$(Format-Integration $s); printed '$($r.Output.Trim())'"
     }
-    Step 'C.back2' 'Disconnect after replacing' 'source' 'integration.rs:308' 'the user''s own status line back' {
-        [void](Invoke-AppCommand 'integration_disconnect' $null); $c = Compare-JsonText $own (Read-Text $P.Settings); Seen ($c.SameContent -and $c.SameOrder) "same content: $($c.SameContent), same order: $($c.SameOrder)"
+    Step 'C.backup3' 'The copies after connecting anew' 'readme' 'README "Installing" 3: "until you connect anew"' 'bak-reviewglass the settings as they were at this Connect; -last gone' {
+        Seen ($null -ne $Now -and (Read-Text $P.Backup) -ceq $Now -and $null -eq (Read-Text $P.Last)) (Format-Copy $Now)
     }
-    Step 'C.later' 'Keys the user adds after Connect, through a Disconnect' 'source' 'adr.rg.038: "removes exactly ReviewGlass''s entries"; CLAUDE.md preserve_order' 'theme, model, env, language, verbose, outputStyle' {
+    Step 'C.back2' 'Settings changed by hand while connected, then Disconnect' 'source' 'integration.rs plan_disconnect' 'the user''s status line back, the change kept, the order kept' {
+        $script:Edited = (Read-Text $P.Settings).Replace('"dark"', '"light"'); Write-Text $P.Settings $Edited
+        [void](Invoke-AppCommand 'integration_disconnect' $null); $c = Compare-JsonText $own.Replace('"dark"', '"light"') (Read-Text $P.Settings)
+        Seen ($Edited -match '"light"' -and $c.SameContent -and $c.SameOrder) "same content: $($c.SameContent), same order: $($c.SameOrder)"
+    }
+    Step 'C.backup4' 'The copies after that' 'source' 'integration.rs keep_backup' 'bak-reviewglass from before Connect; -last with the change made by hand' {
+        Seen ($null -ne $Now -and (Read-Text $P.Backup) -ceq $Now -and (Read-Text $P.Last) -ceq $Edited) (Format-Copy $Now) (Get-KnownBefore '0.2.1' $overwrites)
+    }
+    Step 'C.part' 'Another tool takes the status line while connected; Connect; Disconnect' 'source' 'integration.rs connect_with, has_ours' 'Connect says it will keep -last, completes the connection and leaves bak-reviewglass; Disconnect gives the other tool''s line back' {
+        Write-Text $P.Settings $own; [void](Connect-App 'chain')
+        $part = (Read-Text $P.Settings) -replace '"[^"]*reviewglass-statusline\.exe"', '"echo another-line"'; Write-Text $P.Settings $part
+        $says = [string](Get-Integration).connect_backup_path
+        $s = Connect-App 'chain'; $first = Read-Text $P.Backup; $kept = Read-Text $P.Last
+        [void](Invoke-AppCommand 'integration_disconnect' $null); $line = (Read-JsonText (Read-Text $P.Settings)).statusLine.command
+        Seen ($says -like '*/settings.json.bak-reviewglass-last' -and $s.connected -and $first -ceq $own -and $kept -ceq $part -and (Read-Text $P.Backup) -ceq $own -and $line -eq 'echo another-line') "said: '$($says.Split('/')[-1])'; connected=$($s.connected); after Connect the first copy is the user's: $($first -ceq $own), -last is the part file: $($kept -ceq $part); after Disconnect: $(Format-Copy $own); status line: $line" $(if ($s.connected -and $line -eq 'echo another-line') { Get-KnownBefore '0.2.1' $overwrites })
+    }
+    Step 'C.oldcopy' 'A copy that an older version left with ReviewGlass''s entries in it' 'source' 'integration.rs has_users_backup' 'not offered as the user''s own (backup_exists false)' {
+        $keep = Read-Text $P.Backup; Write-Text $P.Backup $Found; $s = Get-Integration; Write-Text $P.Backup $keep
+        Seen (-not $s.backup_exists) "backup_exists=$($s.backup_exists)" (Get-KnownBefore '0.2.1' 'any file of that name counts')
+    }
+    Step 'C.later' 'Keys the user adds after Connect, through a Disconnect' 'source' 'adr.rg.038: "removes exactly ReviewGlass''s entries"' 'theme, model, env, language, verbose, outputStyle' {
         Write-Text $P.Settings (Get-Fixture 'settings-plain.json'); [void](Connect-App 'chain')
         $t = (Read-Text $P.Settings).TrimEnd(); Write-Text $P.Settings ($t.Substring(0, $t.Length - 1).TrimEnd() + ', "language": "fi", "verbose": true, "outputStyle": "plain"}')
         [void](Invoke-AppCommand 'integration_disconnect' $null)
         $k = (Get-JsonKey (Read-Text $P.Settings)) -join ', '
-        $sorted = ($k -split ', ' | Sort-Object) -join ','
-        $known = if ($sorted -eq 'env,language,model,outputStyle,theme,verbose') { 'integration.rs:316 and :349 use Map::remove, which moves the last key into the gap' } else { '' }
-        Seen ($k -ceq 'theme, model, env, language, verbose, outputStyle') $k $known
+        $old = if ((($k -split ', ' | Sort-Object) -join ',') -eq 'env,language,model,outputStyle,theme,verbose') { Get-KnownBefore '0.2.1' 'the last key moves into the gap' }
+        Seen ($k -ceq 'theme, model, env, language, verbose, outputStyle') $k $old
     }
     # As the user would have it for the scenarios that follow: connected, chained.
     Step 'C.ready' 'Connected again for the next scenarios' 'known' '' 'connected and chained' { Write-Text $P.Settings $own; $s = Connect-App 'chain'; Seen ($s.connected -and $s.chained) (Format-Integration $s) }
@@ -599,26 +653,45 @@ function Get-Autostart { Invoke-AppCommand 'autostart_state' $null }
 function Invoke-ScenarioD {
     $want = Get-ExpectedRunCommand $P.Install
     Step 'D.off' 'Off until turned on' 'known' 'adr.rg.039' 'kind=off, no Run value' { $s = Get-Autostart; Seen ($s.kind -eq 'off' -and $null -eq (Get-RegValue $RG.RunKey $RG.Product)) (Format-Autostart $s) }
-    Step 'D.on' 'Turned on' 'source' 'autostart.rs:37 command_for' $want { $s = Invoke-AppCommand 'autostart_set' @{ on = $true }; $v = Get-RegValue $RG.RunKey $RG.Product; Seen ($s.kind -eq 'on' -and $s.path_exists -and $v -ceq $want) "$(Format-Autostart $s); Run: $v" }
-    Step 'D.signin' 'What a sign-in runs: that command line' 'source' 'autostart.rs:374 note_start; adr.rg.018' 'one process, by=windows-sign-in, the drawer closed, the glass hidden' {
+    Step 'D.on' 'Turned on' 'source' 'autostart.rs command_for' $want { $s = Invoke-AppCommand 'autostart_set' @{ on = $true }; $v = Get-RegValue $RG.RunKey $RG.Product; Seen ($s.kind -eq 'on' -and $s.path_exists -and $v -ceq $want) "$(Format-Autostart $s); Run: $v" }
+    Step 'D.signin' 'What a sign-in runs: that command line' 'source' 'autostart.rs note_start; adr.rg.018' 'one process, by=windows-sign-in, the drawer closed, the glass hidden' {
         Stop-App; $before = Get-StartCount
         Start-CommandLine (Get-RegValue $RG.RunKey $RG.Product); Wait-AppReady; [void](Wait-Until { (Get-StartCount) -gt $before } 20)
         Start-Sleep -Seconds 3
         $a = @(Get-AppProcess); $l = Get-LastStart (Read-Line $P.Stall); $d = Invoke-AppCommand 'dock_state' $null; $g = Invoke-AppCommand 'glass_state' $null
         Seen ($a.Count -eq 1 -and $l.BySignIn -and -not $d.open -and -not $g.visible) "$($a.Count) process, by sign-in: $($l.BySignIn), drawer open=$($d.open), glass visible=$($g.visible)"
     }
-    Step 'D.windows' 'Switched off in Windows (as Task Manager writes it)' 'known' 'StartupApproved\Run, first byte 3; autostart.rs:77' 'kind=off-in-windows' {
+    Step 'D.windows' 'Switched off in Windows (as Task Manager writes it)' 'known' 'StartupApproved\Run, first byte 3; autostart.rs' 'kind=off-in-windows' {
         Set-RegValue $RG.ApprovedKey $RG.Product (Get-StartupApprovedData $false); $s = Get-Autostart; Seen ($s.kind -eq 'off-in-windows' -and $s.off_in_windows) (Format-Autostart $s)
     }
     Step 'D.windows2' 'And on again there' 'known' 'StartupApproved\Run, first byte 2' 'kind=on' { Set-RegValue $RG.ApprovedKey $RG.Product (Get-StartupApprovedData $true); $s = Get-Autostart; Seen ($s.kind -eq 'on') (Format-Autostart $s) }
-    Step 'D.other' 'The value names another copy' 'source' 'autostart.rs:124' 'kind=other-copy, its path, path_exists=false' {
+    Step 'D.other' 'The value names another copy' 'source' 'autostart.rs classify' 'kind=other-copy, its path, path_exists=false' {
         Set-RegValue $RG.RunKey $RG.Product '"C:\Another place\reviewglass.exe" --autostart'; $s = Get-Autostart
         Seen ($s.kind -eq 'other-copy' -and $s.path -eq 'C:\Another place\reviewglass.exe' -and -not $s.path_exists) (Format-Autostart $s)
     }
-    Step 'D.take' 'Use this copy' 'source' 'autostart.rs:289 set_at' $want { $s = Invoke-AppCommand 'autostart_set' @{ on = $true }; $v = Get-RegValue $RG.RunKey $RG.Product; Seen ($s.kind -eq 'on' -and $v -ceq $want) "$(Format-Autostart $s); Run: $v" }
-    Step 'D.toggle' 'Off removes the value; on again for the uninstall' 'source' 'autostart.rs:293' 'kind=off and no value, then on' {
+    Step 'D.take' 'Use this copy' 'source' 'autostart.rs set_at' $want { $s = Invoke-AppCommand 'autostart_set' @{ on = $true }; $v = Get-RegValue $RG.RunKey $RG.Product; Seen ($s.kind -eq 'on' -and $v -ceq $want) "$(Format-Autostart $s); Run: $v" }
+    Step 'D.toggle' 'Off removes the value; on again for the uninstall' 'source' 'autostart.rs set_at' 'kind=off and no value, then on' {
         $s = Invoke-AppCommand 'autostart_set' @{ on = $false }; $v = Get-RegValue $RG.RunKey $RG.Product; $t = Invoke-AppCommand 'autostart_set' @{ on = $true }
         Seen ($s.kind -eq 'off' -and $null -eq $v -and $t.kind -eq 'on') "$(Format-Autostart $s), value: $(if ($v) { $v } else { 'none' }); then kind=$($t.kind)"
+    }
+}
+
+# The uninstaller's own window, as Settings > Apps opens it, and no to its question.
+function Invoke-ScenarioU {
+    $exe = "$($P.Install)\uninstall.exe"
+    Step 'U.cancel' 'The uninstaller, Cancel at "ReviewGlass is running"' 'readme' 'README "Uninstalling": "Cancel there leaves everything as it was"; hooks.nsh PREUNINSTALL' 'the same process, files, settings.json and Run value; no marker, no -last copy' {
+        # With nothing running there is no question to say no to, and it would uninstall.
+        if (@(Get-AppProcess).Count -eq 0) { return Seen $false 'ReviewGlass was not running, so this was not tried' }
+        $look = { "process $(Join-OrNone @(Get-AppProcess | ForEach-Object { $_.Id }))", "files $((Get-Relative $P.Install | Sort-Object) -join ',')", "entry $($null -ne (Get-RegTable $RG.UninstallKey))", "Run $(Get-RegValue $RG.RunKey $RG.Product)", "bin $(Join-OrNone (Get-Name $P.Bin))",
+            "markers $(Join-OrNone @($P.Reconnect, $P.Restore, $P.Last | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Split-Path $_ -Leaf }))", "settings $(Read-Text $P.Settings)" }
+        $was = @(& $look); $g = (Invoke-Wizard $exe 'cancel') -join ' >> '; $now = @(& $look)
+        $changed = @(for ($i = 0; $i -lt $was.Count; $i++) { if ($was[$i] -cne $now[$i]) { "$($was[$i].Split(' ')[0]): $(if ($was[$i] -like 'settings *') { 'other content' } else { "'$($was[$i])' became '$($now[$i])'" })" } })
+        Seen ($g -match 'is running' -and $was[2] -eq 'entry True' -and $changed.Count -eq 0) "changed: $(Join-OrNone $changed); pages: $g" $(if ($now[2] -eq 'entry True') { Get-KnownBefore '0.2.1' 'a cancelled uninstall has already disconnected' })
+    }
+    Step 'U.ready' 'Connected and starting with Windows, for the uninstall' 'known' '' 'connected, chained, kind=on, one process' {
+        $s = Get-Integration; if (-not $s.connected) { Write-Text $P.Settings (Get-Fixture 'settings-own.json'); $s = Connect-App 'chain' }
+        $a = Invoke-AppCommand 'autostart_set' @{ on = $true }; $n = @(Get-AppProcess).Count
+        Seen ($s.connected -and $s.chained -and $a.kind -eq 'on' -and $n -eq 1) "$(Format-Integration $s); $(Format-Autostart $a); $n process"
     }
 }
 
@@ -626,25 +699,46 @@ function Invoke-ScenarioD {
 # install within the hour, and one long after, make of what it left.
 function Invoke-ScenarioF {
     $own = Get-Fixture 'settings-own.json'; $file = Join-Path $P.Work $Job.installer
+    $lines = @(Read-Line $P.Stall).Count; $connected = [string](Read-Text $P.Settings)
     Step 'F.exit' 'The silent uninstall, with ReviewGlass running' 'source' 'installer.nsi Section Uninstall; process.nsh' 'exit 0, the running app ended' { $n = @(Get-AppProcess).Count; $c = Uninstall-Silent; $a = @(Get-AppProcess).Count; Seen ($c -eq 0 -and $n -eq 1 -and $a -eq 0) "exit $c; running before $n, after $a" }
+    Step 'F.quit' 'What the stall log says of that end' 'source' 'session_end.rs: WM_ENDSESSION, which the Restart Manager sends too' 'recorded: by=windows-session-end if the Restart Manager''s message reached the app, else none' -Note { Seen $true "quit lines: $(Join-OrNone @(Get-QuitSource (Read-Line $P.Stall) $lines))" }
     Save-Evidence 'after-uninstall'
-    Test-Uninstall 'F' $own
-    Step 'F.within' 'Installed again within the hour (what an upgrade that uninstalls first is)' 'source' 'integration.rs:638 and autostart.rs:333 restore_at' 'connected and chained as before, the Run value back, both markers gone' {
+    Test-Uninstall 'F' $own $connected
+    Step 'F.within' 'Installed again within the hour (what an upgrade that uninstalls first is)' 'readme' 'README "Uninstalling": "an install within the hour"; restore_at in integration.rs and autostart.rs' 'connected and chained as before, the Run value back, both markers gone' {
         $c = Install-Silent $file; $w = @(Test-ConnectedSetting $own (Read-Text $P.Settings) $P.Bin); $v = Get-RegValue $RG.RunKey $RG.Product
         $chain = $false; $r = Read-Text $P.Record; if ($r) { $chain = (Read-JsonText $r).chain }
         $left = @($P.Reconnect, $P.Restore | Where-Object { Test-Path -LiteralPath $_ })
         Seen ($c -eq 0 -and $w.Count -eq 0 -and $chain -and $v -ceq (Get-ExpectedRunCommand $P.Install) -and $left.Count -eq 0) "exit $c; settings: $(Join-OrNone $w) wrong; chain=$chain; Run: $v; markers left: $(Join-OrNone $left)"
     }
-    Step 'F.later' 'Installed two hours after an uninstall' 'source' 'integration.rs:604 RECONNECT_WITHIN_S' 'not connected, no Run value, both markers gone' {
-        [void](Uninstall-Silent)
+    Step 'F.resumed' 'The copy from before Connect, through that' 'source' 'integration.rs connect_with(resume)' 'bak-reviewglass still the user''s own from before the first Connect' { Seen ((Read-Text $P.Backup) -ceq $own) (Format-Copy $own) (Get-KnownBefore '0.2.1' 'the backup is written again') }
+    # The same by hand, with OK: the question comes once, before anything is undone.
+    $connected = [string](Read-Text $P.Settings)
+    Step 'U.ok' 'The uninstaller, OK at "ReviewGlass is running"' 'source' 'hooks.nsh PREUNINSTALL; process.nsh' 'the question once, then through to Close; the app ended' {
+        Start-App; $g = Invoke-Wizard "$($P.Install)\uninstall.exe" 'in-place'; $asked = @($g | Where-Object { $_ -match 'is running' }).Count
+        Seen ($asked -eq 1 -and @(Get-AppProcess).Count -eq 0) "asked $asked times; pages: $($g -join ' >> ')"
+    }
+    Test-Uninstall 'U' $own $connected
+    Step 'F.later' 'Installed two hours after an uninstall' 'source' 'integration.rs RECONNECT_WITHIN_S' 'not connected, no Run value, both markers gone' {
+        if ($null -ne (Get-RegTable $RG.UninstallKey)) { [void](Uninstall-Silent) }
         $made = @($P.Reconnect, $P.Restore | Where-Object { Test-Path -LiteralPath $_ })
         foreach ($m in $made) { $t = Read-Text $m; $at = [long](Read-JsonText $t).at; Write-Text $m ($t -replace "\b$at\b", [string]($at - 7200)) }
         $c = Install-Silent $file; $x = Compare-JsonText $own (Read-Text $P.Settings); $v = Get-RegValue $RG.RunKey $RG.Product
         $left = @($P.Reconnect, $P.Restore | Where-Object { Test-Path -LiteralPath $_ })
         Seen ($made.Count -eq 2 -and $c -eq 0 -and $x.SameContent -and $null -eq $v -and $left.Count -eq 0) "markers made: $($made.Count); exit $c; the user's own settings: $($x.SameContent); Run: $(if ($v) { $v } else { 'none' }); markers left: $(Join-OrNone $left)"
     }
+    Step 'F.stale' 'Uninstalled while not connected, with an old marker about' 'source' 'integration.rs remove_at' 'the marker is gone' {
+        $at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 7200
+        Write-Text $P.Reconnect "{`"at`": $at, `"record`": {`"previous_status_line`": null, `"chain`": false}}"
+        $c = Uninstall-Silent; $there = Test-Path -LiteralPath $P.Reconnect
+        Seen ($c -eq 0 -and -not $there) "exit $c; the marker is there: $there" $(if ($c -eq 0) { Get-KnownBefore '0.2.1' 'an old marker stays' })
+    }
+    Step 'F.data' 'Uninstalled with "Delete the application data"' 'readme' 'README "Uninstalling": it "removes these three"; installer.nsi /DELETEAPPDATA' 'the app''s settings, the web views'' data and the installer''s registry key gone' {
+        $c = Install-Silent $file; Start-App; Stop-App; $had = @((Split-Path $P.Config), $P.Web | Where-Object { Test-Path -LiteralPath $_ }).Count
+        $c += Uninstall-Silent '/DELETEAPPDATA'; $left = @((Split-Path $P.Config), $P.Web | Where-Object { Test-Path -LiteralPath $_ })
+        if ($null -ne (Get-RegTable (Get-InstallKey $Job.version))) { $left += "HKCU\$(Get-InstallKey $Job.version)" }
+        Seen ($c -eq 0 -and $had -eq 2 -and $left.Count -eq 0) "exit codes $c; folders before: $had of 2; left: $(Join-OrNone $left)"
+    }
 }
-
 # A double click on the installer, every page as it is offered.
 function Invoke-ScenarioM {
     Reset-Profile
@@ -682,6 +776,17 @@ function Invoke-Upgrade([string]$S, [string]$Choice) {
         }
     }
     Test-Install $S $Job.version $true
+    Step "$S.key" 'The install is where the old one was, under this version''s publisher' 'source' 'installer.nsi GetPreviousInstallLocation, MANUPRODUCTKEY' "$($P.Install) in HKCU\$(Get-InstallKey $Job.version); one entry in Settings > Apps" {
+        $k = Get-RegTable (Get-InstallKey $Job.version); $at = if ($k) { $k[''] }; $n = @(Get-RegChild 'Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_ -match 'reviewglass' })
+        Seen ($at -eq $P.Install -and $n.Count -eq 1) "key: $at; entries: $(Join-OrNone $n)"
+    }
+    if ((Get-Publisher $Job.fromVersion) -ne (Get-Publisher $Job.version)) {
+        Step "$S.oldkey" 'The old publisher''s key' 'source' 'installer.nsi: nothing removes it' "recorded: HKCU\$(Get-InstallKey $Job.fromVersion) stays; README does not name it" -Note { Seen $true $(if ($null -ne (Get-RegTable (Get-InstallKey $Job.fromVersion))) { 'still there' } else { 'gone' }) }
+    }
+    Step "$S.copy" 'The copy from before Connect' 'source' 'integration.rs has_users_backup, keep_backup' 'bak-reviewglass is the user''s settings, with nothing of ReviewGlass''s, whatever the older uninstaller wrote there' {
+        $b = Read-Text $P.Backup; if ($null -eq $b) { return Seen $false 'no copy' }
+        $c = Compare-JsonText $own $b; Seen ($c.SameContent -and $c.SameOrder) (Format-Copy $own)
+    }
     Step "$S.conn" 'The connection is still there' 'readme' 'README "Upgrading"; adr.rg.038 amended' 'the same settings.json content and order, no marker left' {
         $c = Compare-JsonText $OldSettings (Read-Text $P.Settings); $m = Test-Path -LiteralPath $P.Reconnect; Seen ($c.SameContent -and $c.SameOrder -and -not $m) "same content: $($c.SameContent), same order: $($c.SameOrder), marker left: $m"
     }
@@ -694,7 +799,7 @@ function Invoke-Upgrade([string]$S, [string]$Choice) {
         $a = @(Get-AppProcess); $l = Get-LastStart (Read-Line $P.Stall); $g = Invoke-AppCommand 'glass_state' $null
         Seen ($a.Count -eq 1 -and $a[0].Id -ne $OldId -and $l.Version -eq $Job.version -and $g.build -like "$($Job.version) *") "$($a.Count) process, stall.log build=$($l.Version), the app says $($g.build)"
     }
-    Step "$S.state" 'It says it is connected, with this version''s collectors' 'source' 'lib.rs:108 refresh_collectors' 'connected, chained, both collectors current; two files in bin' {
+    Step "$S.state" 'It says it is connected, with this version''s collectors' 'source' 'lib.rs refresh_collectors' 'connected, chained, both collectors current; two files in bin' {
         [void](Wait-Until { @((Get-Integration).collectors | Where-Object { $_.current }).Count -eq 2 } 15); $i = Get-Integration; $n = @(Get-Name $P.Bin)
         Seen ($i.connected -and $i.chained -and @($i.collectors | Where-Object { $_.current }).Count -eq 2 -and $n.Count -eq 2) "$(Format-Integration $i); bin: $(Join-OrNone $n)"
     }
@@ -732,6 +837,7 @@ function Invoke-AllScenario {
         Invoke-Scenario 'B' 'The first start' { Invoke-ScenarioB }
         Invoke-Scenario 'C' 'The Claude Code integration' { Invoke-ScenarioC }
         Invoke-Scenario 'D' 'Start with Windows' { Invoke-ScenarioD; Save-Evidence 'before-uninstall' }
+        Invoke-Scenario 'U' 'An uninstall cancelled' { Invoke-ScenarioU }
         Invoke-Scenario 'F' 'Uninstall' { Invoke-ScenarioF }
         Invoke-Scenario 'M' 'An install by double click' { Invoke-ScenarioM }
         if ($Job.fromInstaller) {

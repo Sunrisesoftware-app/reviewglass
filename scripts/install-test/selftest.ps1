@@ -46,9 +46,17 @@ try {
 
     $base = 'reviewglass.exe', 'reviewglass-statusline.exe', 'reviewglass-hook.exe', 'uninstall.exe'
     Check '0.2.0 needs no licence files' (Test-InstalledFile $base '0.2.0').Ok
-    Check '0.2.0 may have them' (Test-InstalledFile ($base + 'LICENSE') '0.2.0').Ok
+    Check '0.2.0 did not have them' (-not (Test-InstalledFile ($base + $LicenceFiles) '0.2.0').Ok)
     Check '0.2.1 needs them' (-not (Test-InstalledFile $base '0.2.1').Ok)
-    Check '0.2.1 with them' (Test-InstalledFile ($base + 'LICENSE.txt' + 'THIRD-PARTY-NOTICES.md') '0.2.1').Ok
+    Check '0.2.1 with them' (Test-InstalledFile ($base + $LicenceFiles) '0.2.1').Ok
+    Check 'by the names About opens' (-not (Test-InstalledFile ($base + 'LICENSE' + 'THIRD-PARTY-NOTICES.md') '0.2.1').Ok)
+    Check 'the publisher and the installer''s key by version' ((Get-Publisher '0.2.0') -eq 'sunrisesoftware' -and (Get-InstallKey '0.2.1') -eq 'Software\Sunrise Software Oy\ReviewGlass')
+    # The names are the product's own: read them where it says them.
+    $conf = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\src-tauri\tauri.conf.json')) | ConvertFrom-Json
+    if ((Compare-AppVersion $conf.version '0.2.0') -gt 0 -or $conf.bundle.publisher) {
+        Check 'tauri.conf.json says the same publisher' ($conf.bundle.publisher -ceq (Get-Publisher '0.2.1')) $conf.bundle.publisher
+        Check 'tauri.conf.json ships the same licence files' ((@($conf.bundle.resources.PSObject.Properties | ForEach-Object { $_.Value } | Sort-Object) -join ',') -ceq (($LicenceFiles | Sort-Object) -join ','))
+    }
     Check 'a missing collector is seen' (-not (Test-InstalledFile $base[0, 1, 3] '0.2.0').Ok)
     Check 'a stranger is seen' (-not (Test-InstalledFile ($base + 'x.dll') '0.2.0').Ok)
 
@@ -61,10 +69,12 @@ try {
     Check 'StartupApproved is 12 bytes' ($off.Length -eq 12 -and $on.Length -eq 12)
     Check 'off is odd with a time, on is even without' ($off[0] -eq 3 -and [BitConverter]::ToInt64($off, 4) -gt 0 -and $on[0] -eq 2 -and [BitConverter]::ToInt64($on, 4) -eq 0)
 
-    Check 'residue: README''s own' (Get-ResidueVerdict 'spool', 'stall.log').Ok
-    $r = Get-ResidueVerdict 'spool', 'reconnect.json'
-    Check 'residue: a marker is known' (-not $r.Ok -and $r.Unknown.Count -eq 0)
-    Check 'residue: a stranger is not' ((Get-ResidueVerdict 'spool', 'bin').Unknown.Count -eq 1)
+    Check 'residue: README''s own' (@(Get-UnnamedResidue 'spool', 'stall.log', 'reconnect.json', 'autostart-restore.json', 'restarts.json', 'measurements').Count -eq 0)
+    Check 'residue: a stranger is seen' ((Get-UnnamedResidue 'spool', 'bin') -eq 'bin')
+    $readme = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\README.md'))
+    Check 'README names what the test lets stay' (@('reconnect.json', 'autostart-restore.json', 'restarts.json', 'measurements', '%APPDATA%\app.sunrisesoftware.reviewglass', '%LOCALAPPDATA%\app.sunrisesoftware.reviewglass', (Get-InstallKey '0.2.1'), 'bak-reviewglass-last' | Where-Object { -not $readme.Contains($_) }).Count -eq 0)
+    $log = 'd t start build=0.2.1 a', 'd t quit by=tray-menu', 'd t start build=0.2.1 a', 'd t quit by=dock-button'
+    Check 'quit lines are read, from a line on' ((@(Get-QuitSource $log) -join ',') -eq 'tray-menu,dock-button' -and (@(Get-QuitSource $log 2) -join ',') -eq 'dock-button' -and @(Get-QuitSource $log 4).Count -eq 0)
 
     $a = '{"b":1,"a":[1,{"x":null}],"e":[],"o":{}}'
     Check 'JSON equals itself reformatted' (Compare-JsonText $a "{`r`n `"b`": 1, `"a`": [1, {`"x`": null}], `"e`": [], `"o`": {}}").SameOrder
@@ -115,6 +125,12 @@ try {
     $choice = @((& $ctl 1 'Button' '&Next >'), (& $ctl 1200 'Button' 'Uninstall before installing'), (& $ctl 1201 'Button' 'Do not uninstall'))
     Check 'uninstall first' ((Get-WizardStep (& $win $choice) 'uninstall-first').Check.Id -eq 1200)
     $s = Get-WizardStep (& $win $choice) 'in-place'; Check 'in place' ($s.Check.Id -eq 1201 -and $s.Uncheck.Id -eq 1200)
+    $ask = @((& $ctl 1 'Button' 'OK'), (& $ctl 2 'Button' 'Cancel'), (& $ctl 65535 'Static' 'ReviewGlass is running! Click OK to kill it'))
+    Check 'the question is answered yes' ((Get-WizardStep (& $win $ask) 'in-place').Button.Id -eq 1)
+    Check 'the question is answered no' ((Get-WizardStep (& $win $ask) 'cancel').Button.Id -eq 2)
+    $end = @((& $ctl 1 'Button' '&Close' $false), (& $ctl 2 'Button' 'Cancel'), (& $ctl 1038 'Static' 'Uninstallation was not completed successfully.'))
+    Check 'after a no, out by Cancel' ((Get-WizardStep (& $win $end) 'cancel').Button.Id -eq 2)
+    Check 'the same page unasked for is an error' ((Get-WizardStep (& $win $end) 'in-place').Act -eq 'error')
     Check 'an error is an error' ((Get-WizardStep (& $win @((& $ctl 1 'Button' 'OK'), (& $ctl 65535 'Static' 'Unable to uninstall!'))) 'in-place').Act -eq 'error')
 
     $r = Invoke-WithInput 'powershell.exe' '-NoProfile -Command "$t=[Console]::In.ReadToEnd(); [Console]::Out.Write($t.Length); exit 7"' '{"a":1}' 60
