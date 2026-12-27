@@ -4,6 +4,44 @@ Newest first. One entry per session; a session that ships several distinct thing
 sub-entries. What changed and *why*, with what was measured, so a later reader can tell
 a decision from a habit.
 
+## Session 16, 27.12.2026, the install test in a real sandbox: P7 step 5 run
+
+**Why:** the owner enabled Windows Sandbox. No ReviewGlass installer had ever been run.
+
+**The first run** (0.2.1, upgrade from 0.2.0) gave 38 passed and 53 failed, in 36 minutes.
+All but the first few minutes went into waiting for one thing: the debugging port the test
+drives the app through never opened. The app was fine: its log had every start, 4 of 4 web
+views. Everything in the sandbox runs elevated, and there WebView2 ignores both
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and its policy under HKCU. The policy under HKLM
+answered in a second (the three tried in one sandbox). The test now uses it, and no longer
+waits in full, step after step, for a page that has never answered.
+
+**Then, on the v0.2.1 draft's installer:**
+
+| Upgrade from | Passed | Failed | Notes | Skipped | Time in the sandbox |
+|---|---|---|---|---|---|
+| 0.2.0 | 138 | 1 | 6 | 0 | 87 s |
+| 0.1.0 | 136 | 0 | 6 | 3 (0.1.0 has no Start with Windows) | 86 s |
+
+**Observed for the first time:** the silent and the double-click install, the first start,
+Connect and Disconnect with their two backups, Start with Windows, a cancelled uninstall that
+changes nothing, uninstalls, reinstalls within and after the hour, and three ways to upgrade
+over a running older version. The Restart Manager's exit line was seen (`quit
+by=restart-manager`). The sandbox image had a registered WebView2 (159.0.4402.78), so the
+fault feared from WebView2Feedback#5697 did not come up.
+
+**Found, not fixed: a user's own status line can be lost.** With Connect set to keep it and no
+Git Bash on the machine, the collector runs it through PowerShell and gives it 1.5 s. In the
+sandbox PowerShell alone took 1.29-1.85 s to print one word (0.16 s on the owner's PC), so 5 of
+6 calls printed ReviewGlass's line instead. The step passes when one call in three is in time,
+so the second run passed with the same flaw. With Git Bash the path is another and was not
+measured there.
+
+**Not verified:** SmartScreen, a real sign-in, a user without administrator rights, and how the
+installer copes with a missing WebView2.
+
+**Checked:** `-SelfTest` 143 of 143 in PowerShell 7.7.1 and 5.1.
+
 ## Session 15, 26.12.2026, the day in short
 
 **The owner's word** (the morning after session 14's night): GitHub and the mark look good.

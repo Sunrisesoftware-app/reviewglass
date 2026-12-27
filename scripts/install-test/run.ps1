@@ -155,7 +155,7 @@ if ($StageOnly) { Write-Host "Staged only. To run it: open $wsb"; exit 0 }
 function Test-SandboxOpen { [bool](Get-Process -Name 'WindowsSandboxClient', 'WindowsSandboxRemoteSession' -ErrorAction SilentlyContinue) }
 
 Start-Process -FilePath $SandboxExe -ArgumentList "`"$wsb`""
-Write-Host "Windows Sandbox is starting. It works by itself for 10-20 minutes; leave its window alone, and use the rest of this PC as usual."
+Write-Host "Windows Sandbox is starting. It works by itself for a few minutes; leave its window alone, and use the rest of this PC as usual."
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $shown = 0; $wasOpen = $false; $closedAt = $null; $why = $null; $report = $null
 while ($true) {

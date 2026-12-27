@@ -136,9 +136,9 @@ collector replaced it in `settings.json` on 11.9.2026.
   winget, the app never fetches one) and adr.rg.038 (the Claude Code integration is a
   visible step in Settings > Claude Code with an undo; the installer places files only,
   the uninstaller runs `reviewglass.exe --remove-integration`). Steps 1-4 are built; step
-  5 is open: install, upgrade and uninstall on a clean Windows 11, then the owner
-  publishes the draft. Its test is written (`scripts/install-test/`) and has never run in a
-  real sandbox: enabling Windows Sandbox is the owner's step.
+  5, install, upgrade and uninstall on a clean Windows 11, was run in Windows Sandbox on
+  27.12.2026 (`scripts/install-test/`, about two minutes): 0.2.1 passed but for one finding,
+  a user's own status line lost where PowerShell is slow. Left: that, and the owner publishes.
 - **Session 14 (25-26.12.2026), v0.2.0, an overnight session towards daily use**: the mark
   (adr.rg.043), Start with Windows (adr.rg.039), the housekeeping list (adr.rg.040; 003 and
   033 amended), an audit for hangs, recovery and changing screens (adr.rg.041, 042),

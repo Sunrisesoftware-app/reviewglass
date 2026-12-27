@@ -17,7 +17,7 @@ pwsh scripts/install-test/run.ps1 -Tag v0.2.1 -From v0.2.0
 ```
 
 That tests the release v0.2.1, a draft too if `gh` is signed in as an owner, and the
-upgrade to it from v0.2.0. Expect about 20 minutes; this has not been measured yet. Leave the sandbox's window alone while it
+upgrade to it from v0.2.0. It takes about two minutes (27.12.2026). Leave the sandbox's window alone while it
 works, and use the rest of the PC as usual.
 
 | Instead | What it tests |
@@ -99,7 +99,8 @@ Exit codes: 0 passed, 1 a check failed, 2 the test could not begin, 3 it did not
 
 ## When the sandbox itself fails
 
-- **WebView2 is there but not registered.** Since September 2026 the image holds the
+- **WebView2 is there but not registered** (reported by others; the image of 27.12.2026 had
+  it registered). Since September 2026 the image holds the
   runtime's files, Windows does not list it as installed, and Microsoft's own installer for
   it fails ([WebView2Feedback #5697](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5697)).
   ReviewGlass's installer then stops too. The test records this (`W.image`, `W.repair`),
