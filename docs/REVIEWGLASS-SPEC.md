@@ -820,7 +820,8 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
     asked from: `dock-button`, `glass-button`, `tray-menu`, `right-click-menu`,
     `windows-session-end`, or `restart-manager` when an installer or uninstaller closes the
     app through Windows. A restart by ReviewGlass itself has its recovery line instead. An end
-    with neither was a stop from outside (Stop ReviewGlass, Task Manager) or a death. Not yet seen from a running build.
+    with neither was a stop from outside (Stop ReviewGlass, Task Manager) or a death.
+    Seen so far: `dock-button`, `glass-button` and `restart-manager` (2026-12-27).
   - **Pane detection** (`adr.rg.017`): the column under the cursor is found from pixels -
     a gutter or a border line between two textured spans is a boundary, an indentation
     gap narrower than a gutter is not - and a tracker holds the column through brief
@@ -1190,8 +1191,8 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
   Run value. The same two calls carry the user's choice over an upgrade, by a marker,
   `~/.reviewglass/autostart-restore.json`, that is good for an hour. A real uninstall
   leaves no Run value.
-- Neither the installer nor an upgrade nor an uninstall has been run on a machine yet (7);
-  the test that will is written (8.5).
+- The installer, upgrades and uninstalls have been run in Windows Sandbox (8.5, 2026-12-27),
+  not yet on a user's own machine.
 
 ---
 

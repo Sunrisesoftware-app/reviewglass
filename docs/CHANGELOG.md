@@ -38,6 +38,19 @@ PowerShell 7.7.1 and 5.1.
 
 **Not verified:** a real Claude Code session with a slow line of the user's own.
 
+**Landed:** main `9df78a3`, CI green; the tag v0.2.2 on it made a DRAFT release, not published:
+`ReviewGlass_0.2.2_x64-setup.exe`, 2 516 136 bytes, SHA-256 `c33f0f12...c988`. The install test
+on that downloaded installer:
+
+| Upgrade from | Passed | Failed | Skipped |
+|---|---|---|---|
+| 0.2.1 | 140 | 0 | 0 |
+| 0.2.0 | 140 | 0 | 0 |
+| 0.1.0 | 137 | 0 | 3 (0.1.0 has no Start with Windows) |
+
+The shortcut's exe is rebuilt from the same commit and was not started. Spec v0.8 is Atlas
+artifact version 10 (106 193 bytes, the repository copy's size).
+
 ## Session 16, 27.12.2026, the install test in a real sandbox: P7 step 5 run
 
 **Why:** the owner enabled Windows Sandbox. No ReviewGlass installer had ever been run.
