@@ -27,7 +27,9 @@ if (-not $LoadOnly -and -not (Test-InSandbox)) {
 }
 
 $Port = 9222
-$StartedBy = 'Explorer'
+# Whether the app's page has ever answered: a port that never opened is not waited for in
+# every step again (the first real run spent half an hour so).
+$PageSeen = $null
 
 # ---- the machine ---------------------------------------------------------------------------
 
@@ -77,9 +79,6 @@ function Invoke-Program([string]$Exe, [string]$Arguments, [int]$TimeoutS) {
 # As a double click, a Start Menu click or Explorer does it: Explorer is the parent.
 function Open-ShellItem([string]$Path) { Assert-Allowed "open $Path"; Start-Process explorer.exe -ArgumentList "`"$Path`"" }
 
-# The same entry, with this script's own environment.
-function Open-FromHere([string]$Path) { Assert-Allowed "open $Path"; Start-Process -FilePath $Path }
-
 # As the Run key is run: the command line exactly as it stands in the registry.
 function Start-CommandLine([string]$Command) { Assert-Allowed "run $Command"; [void](New-Object -ComObject WScript.Shell).Run($Command, 1, $false) }
 
@@ -125,12 +124,14 @@ function Register-WebView2([string]$Folder) {
     $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $Folder
 }
 
-# The user's own environment, which Explorer takes up and hands to what it starts.
+# WebView2's own policy for one program, for the whole machine. Everything in the sandbox
+# runs elevated, and there WebView2 passes over both the environment variable
+# WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS and the same policy under HKCU (measured 27.12.2026).
 function Enable-RemoteDebugging {
-    Assert-Allowed 'set an environment variable of the user'
-    $v = "--remote-debugging-port=$Port --remote-allow-origins=*"
-    [Environment]::SetEnvironmentVariable('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', $v, 'User')
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $v
+    Assert-Allowed 'write a WebView2 policy to HKLM'
+    $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty -LiteralPath $key -Name $RG.Exe -Value "--remote-debugging-port=$Port --remote-allow-origins=*"
 }
 
 function Get-InstallerWindow {
@@ -275,11 +276,12 @@ function Uninstall-Silent([string]$Also = '') {
 }
 
 function Test-AppReady {
-    try { $null -ne (Invoke-AppCommand 'glass_state' $null) } catch { $script:LastError = $_.Exception.Message; $false }
+    try { $ok = $null -ne (Invoke-AppCommand 'glass_state' $null); if ($ok) { $script:PageSeen = $true }; $ok } catch { $script:LastError = $_.Exception.Message; $false }
 }
 
-function Wait-AppReady([int]$TimeoutS = 120) {
-    if (-not (Wait-Until { Test-AppReady } $TimeoutS 1000)) { throw "ReviewGlass's page did not answer in $TimeoutS s: $script:LastError" }
+function Wait-AppReady([int]$TimeoutS = 60) {
+    if ($script:PageSeen -eq $false) { $TimeoutS = 5 }
+    if (-not (Wait-Until { Test-AppReady } $TimeoutS 1000)) { if (-not $script:PageSeen) { $script:PageSeen = $false }; throw "ReviewGlass's page did not answer in $TimeoutS s: $script:LastError" }
 }
 
 function Get-StartCount { (Get-LastStart (Read-Line $P.Stall)).Starts }
@@ -290,12 +292,6 @@ function Start-App {
     $before = Get-StartCount
     Open-ShellItem "$($P.Menu)\ReviewGlass.lnk"
     if (-not (Wait-Until { @(Get-AppProcess).Count -gt 0 } 60)) { throw 'no reviewglass.exe 60 s after its Start Menu entry was opened' }
-    if (-not (Wait-Until { Test-AppReady } 90 1000)) {
-        # Explorer may not have taken up the debugging setting: once more, from here.
-        $script:StartedBy = "this script, because no page answered after Explorer's start ($script:LastError)"
-        Stop-App
-        Open-FromHere "$($P.Menu)\ReviewGlass.lnk"
-    }
     Wait-AppReady
     [void](Wait-Until { (Get-StartCount) -gt $before } 20)
 }
@@ -508,7 +504,7 @@ function Invoke-ScenarioA {
 
 function Invoke-ScenarioB {
     Step 'B.start' 'It starts from the Start Menu' 'known' 'adr.rg.015: one process' 'one reviewglass.exe, from the install folder, its page answering' {
-        Start-App; $a = @(Get-AppProcess); Seen ($a.Count -eq 1 -and $a[0].Path -eq "$($P.Install)\$($RG.Exe)") "$(Join-OrNone @($a | ForEach-Object { "$($_.Id) $($_.Path)" })); started by $StartedBy"
+        Start-App; $a = @(Get-AppProcess); Seen ($a.Count -eq 1 -and $a[0].Path -eq "$($P.Install)\$($RG.Exe)") "$(Join-OrNone @($a | ForEach-Object { "$($_.Id) $($_.Path)" }))"
     }
     Step 'B.log' 'The start''s lines in the stall log' 'source' 'stall.rs spawn, revive.rs watch_all' "start build=$($Job.version) <commit>, webview watching=N of=N" {
         $s = Get-LastStart (Read-Line $P.Stall)

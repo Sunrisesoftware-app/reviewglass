@@ -133,7 +133,6 @@ function Add-PretendLine([string]$Line) {
     Assert-Allowed 'write the pretend log' $P.Stall
     Add-Content -LiteralPath $P.Stall -Value "d t $Line"
 }
-function Open-FromHere([string]$Path) { Open-ShellItem $Path }
 function Start-CommandLine([string]$Command) {
     $c = Split-CommandLine $Command
     if (-not (Test-Path -LiteralPath $c.Program)) { throw "no such program: $($c.Program)" }
@@ -352,7 +351,7 @@ function Invoke-Pretend($Case, [string]$Dir, [string]$Out) {
     Assert-Allowed 'make a pretend machine' $Dir, $Out
     New-Item -ItemType Directory -Force $Dir, $Out, "$Dir\in" | Out-Null
     $script:Fake = @{ Reg = @{}; Running = @(); Pid = 100; Drawer = $false; Wizard = (New-Object System.Collections.ArrayList); Web = $Case.Web; Break = $Case.Break; Setup = $null; UninstallFirst = $false; InstallKey = $null }
-    $script:InDir = $PSScriptRoot; $script:OutDir = $Out; $script:StartedBy = 'Explorer'
+    $script:InDir = $PSScriptRoot; $script:OutDir = $Out; $script:PageSeen = $null
     $script:P = New-PathTable $Dir "$Dir\AppData\Local" "$Dir\AppData\Roaming"
     New-Item -ItemType Directory -Force $P.Desktop, $P.Menu, $P.Work | Out-Null
     $script:Job = [pscustomobject]@{

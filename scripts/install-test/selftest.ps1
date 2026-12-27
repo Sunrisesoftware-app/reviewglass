@@ -232,7 +232,7 @@ try {
         }
     }
     Check 'every function that can change the machine begins with Assert-Allowed' ($unguarded.Count -eq 0) ($unguarded -join ', ')
-    $mustBe = 'Set-RegValue', 'Remove-RegValue', 'Remove-RegTree', 'Invoke-Program', 'Open-ShellItem', 'Open-FromHere', 'Start-CommandLine', 'Get-AppProcess', 'Get-AppWebView',
+    $mustBe = 'Set-RegValue', 'Remove-RegValue', 'Remove-RegTree', 'Invoke-Program', 'Open-ShellItem', 'Start-CommandLine', 'Get-AppProcess', 'Get-AppWebView',
         'Get-InstallerProcess', 'Get-InstallerWindow', 'Send-WizardStep', 'Register-WebView2', 'Enable-RemoteDebugging', 'Invoke-AppCommand', 'Invoke-Collector', 'Install-Silent',
         'Uninstall-Silent', 'Start-App', 'Stop-App', 'Reset-Profile', 'Invoke-Wizard', 'Write-Text', 'Remove-Tree', 'Save-Evidence', 'Save-Step', 'Invoke-AllScenario'
     $lost = @($mustBe | Where-Object { $guarded -notcontains $_ })
@@ -257,7 +257,6 @@ try {
                 'Remove-RegTree' = { Remove-RegTree 'Software\rg-install-selftest-bait' }
                 'Invoke-Program' = { Invoke-Program $mark '/S' 5 }
                 'Open-ShellItem' = { Open-ShellItem $mark }
-                'Open-FromHere' = { Open-FromHere $mark }
                 'Start-CommandLine' = { Start-CommandLine "`"$mark`"" }
                 'Get-AppProcess' = { Get-AppProcess }
                 'Get-AppWebView' = { Get-AppWebView }
