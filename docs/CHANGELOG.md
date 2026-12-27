@@ -4,6 +4,17 @@ Newest first. One entry per session; a session that ships several distinct thing
 sub-entries. What changed and *why*, with what was measured, so a later reader can tell
 a decision from a habit.
 
+## Session 16, 27.12.2026, the first release: 0.2.2 is published
+
+**The owner's word:** publish 0.2.2 unsigned; the older drafts stay as drafts.
+
+**Published** on GitHub at 18:35 as the latest release, from the draft below, with nothing
+changed in it. Downloaded again without signing in: the installer matches `SHA256SUMS.txt`,
+and `releases/latest`, which the README now points to, leads to it.
+
+**Not done:** winget (its manifests are made and not submitted), signing, and a look at what
+SmartScreen says of the published file.
+
 ## Session 16, 27.12.2026, version 0.2.2: the user's own status line is not lost
 
 **Why:** the first real install test (the entry below) found it lost. The owner chose to fix

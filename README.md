@@ -83,10 +83,8 @@ the Windows light or dark theme.
 
 ## Installing
 
-Releases are published on [GitHub Releases](https://github.com/Sunrisesoftware-app/reviewglass/releases)
-(the first one is not out yet; until then, build from source below).
-
-1. Download `ReviewGlass_<version>_x64-setup.exe` and run it. It installs for your user
+1. Download `ReviewGlass_<version>_x64-setup.exe` from the
+   [latest release](https://github.com/Sunrisesoftware-app/reviewglass/releases/latest) and run it. It installs for your user
    only, with no administrator rights. Windows SmartScreen may call it unrecognised,
    because it is not code-signed yet; the release page gives its SHA-256.
 2. ReviewGlass starts with its dock in a screen corner, and on the first start the
@@ -108,7 +106,7 @@ It is one entry in your user's Windows startup list, and the same switch removes
 **Upgrading:** run a newer installer over the installed one. The connection and
 the Start with Windows choice stay.
 ReviewGlass never checks for updates itself (ADR-0037); Settings > About shows your
-version and opens the releases page. A winget package will follow the first release.
+version and opens the releases page. There is no winget package yet.
 
 **What is in the package:** the app, its two collectors, the licence (`LICENSE.txt`) and
 the notices of the third-party components inside them (`THIRD-PARTY-NOTICES.txt`).

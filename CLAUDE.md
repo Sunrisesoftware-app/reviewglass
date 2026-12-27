@@ -138,7 +138,8 @@ collector replaced it in `settings.json` on 11.9.2026.
   the uninstaller runs `reviewglass.exe --remove-integration`). Steps 1-4 are built; step
   5, install, upgrade and uninstall on a clean Windows 11, was run in Windows Sandbox on
   27.12.2026 (`scripts/install-test/`, about two minutes). It found a user's own status line
-  lost where PowerShell is slow; 0.2.2 fixes that. Left: the owner publishes.
+  lost where PowerShell is slow; 0.2.2 fixes that and is the first published release
+  (27.12.2026, unsigned). Left of P7: winget and signing.
 - **Session 14 (25-26.12.2026), v0.2.0, an overnight session towards daily use**: the mark
   (adr.rg.043), Start with Windows (adr.rg.039), the housekeeping list (adr.rg.040; 003 and
   033 amended), an audit for hangs, recovery and changing screens (adr.rg.041, 042),
