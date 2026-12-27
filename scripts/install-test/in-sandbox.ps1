@@ -566,16 +566,30 @@ function Invoke-ScenarioC {
     Step 'C.backup' 'The copy from before Connect' 'readme' 'README "Installing" 3' 'settings.json.bak-reviewglass, byte for byte the file before Connect; no -last' {
         Seen ((Read-Text $P.Backup) -ceq $own -and $null -eq (Read-Text $P.Last)) (Format-Copy $own)
     }
-    Step 'C.line' 'The status line collector, chained' 'source' 'bin/statusline.rs CHAIN_TIMEOUT, shell_for' 'prints my-own-line, exit 0 (the user''s command has 1.5 s, through PowerShell where there is no Git Bash)' {
-        # The first PowerShell of a new machine is slow; the third is what a user has.
-        $tries = foreach ($i in 1..3) { $r = Invoke-Collector "$($P.Bin)\reviewglass-statusline.exe" (Get-Fixture 'statusline-payload.json'); $r.Text = $r.Output.Trim(); $r; if ($r.Text -eq 'my-own-line') { break } }
-        $last = @($tries)[-1]
-        Seen ($last.ExitCode -eq 0 -and $last.Text -eq 'my-own-line') (@($tries | ForEach-Object { "'$($_.Text)' exit $($_.ExitCode) in $($_.Ms) ms" }) -join '; then ')
+    Step 'C.line' 'The status line collector, chained' 'source' 'bin/statusline.rs CHAIN_TIMEOUT, shell_for' 'prints my-own-line, exit 0 every time (the user''s command has 5 s, through PowerShell where there is no Git Bash)' {
+        # Every call counts: a line that comes one time in three is a line lost.
+        $tries = foreach ($i in 1..3) { $r = Invoke-Collector "$($P.Bin)\reviewglass-statusline.exe" (Get-Fixture 'statusline-payload.json'); $r.Text = $r.Output.Trim(); $r }
+        $lost = @($tries | Where-Object { $_.ExitCode -ne 0 -or $_.Text -ne 'my-own-line' })
+        $old = if (@($tries | Where-Object { $_.ExitCode -ne 0 }).Count -eq 0) { Get-KnownBefore '0.2.2' 'the user''s command had 1.5 s' }
+        Seen ($lost.Count -eq 0) (@($tries | ForEach-Object { "'$($_.Text)' exit $($_.ExitCode) in $($_.Ms) ms" }) -join '; then ') $old
     }
     Step 'C.record' 'The session record in the spool' 'source' 'bin/statusline.rs store' '~/.reviewglass/spool/sessions/install-test-session.json with the payload' {
         $t = Read-Text "$($P.Data)\spool\sessions\install-test-session.json"
         if ($null -eq $t) { return Seen $false 'no record' }
         $j = Read-JsonText $t; Seen ($j.observed_at_ms -gt 0 -and $j.status.session_id -eq 'install-test-session') "observed_at_ms=$($j.observed_at_ms) session_id=$($j.status.session_id)"
+    }
+    Step 'C.slow' 'A line of the user''s own that is slow, and one that never ends' 'source' 'bin/statusline.rs CHAIN_TIMEOUT, main' 'after 2.5 s: the user''s line; never: ReviewGlass''s own, and the record stored 3 s or more before it' {
+        $was = Read-Text $P.Record
+        try {
+            $slow, $never = foreach ($c in 'Start-Sleep -Milliseconds 2500; echo my-own-line', 'Start-Sleep 60') {
+                Write-Text $P.Record $was.Replace('echo my-own-line', $c)
+                $r = Invoke-Collector "$($P.Bin)\reviewglass-statusline.exe" (Get-Fixture 'statusline-payload.json')
+                $r.Early = ([DateTime]::UtcNow - (Get-Item -LiteralPath "$($P.Data)\spool\sessions\install-test-session.json").LastWriteTimeUtc).TotalSeconds
+                $r.Text = $r.Output.Trim(); $r
+            }
+        } finally { if ($was) { Write-Text $P.Record $was } }
+        $ok = $slow.Text -eq 'my-own-line' -and $never.Text -like 'proj *' -and $never.Early -ge 3 -and $slow.ExitCode -eq 0 -and $never.ExitCode -eq 0
+        Seen $ok ("slow: '{0}' in {1} ms; never: '{2}' in {3} ms, stored {4:N1} s before the end" -f $slow.Text, $slow.Ms, $never.Text, $never.Ms, $never.Early) (Get-KnownBefore '0.2.2' 'the user''s command had 1.5 s and the record was stored after it')
     }
     Step 'C.hook' 'The hook collector' 'source' 'bin/hook.rs: "Print nothing", "Never store content"' 'exit 0, prints nothing, one event file naming the path and holding none of the edit' {
         $r = Invoke-Collector "$($P.Bin)\reviewglass-hook.exe" (Get-Fixture 'hook-payload.json')

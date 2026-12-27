@@ -36,10 +36,12 @@ function Get-PretendCase {
     & $case 'data-is-kept' '0.2.1' $null 'data' 'registered' @('F.data')
     & $case 'connection-not-restored' '0.2.1' '0.1.0' 'restore' 'registered' @('F.within', 'U.copies', 'F.later', 'E2.copy', 'E2.conn', 'E2.state')
     & $case 'a-second-process' '0.2.1' $null 'second' 'registered' @('B.second')
+    & $case 'the-users-line-comes-late' '0.2.2' $null 'late' 'registered' @('C.line', 'C.slow')
+    & $case 'late-as-it-was' '0.2.1' $null 'late' 'registered' @() @('C.line', 'C.slow')
     # Everything that needs the app's own commands, and what follows from it.
     & $case 'app-cannot-be-reached' '0.2.1' $null 'port' 'registered' @(
         'B.start', 'B.first', 'B.again', 'B.quit', 'B.back',
-        'C.none', 'C.own', 'C.chain', 'C.written', 'C.backup', 'C.line', 'C.record', 'C.hook', 'C.junk', 'C.refresh', 'C.back', 'C.backup2', 'C.replace', 'C.backup3', 'C.back2', 'C.backup4', 'C.part', 'C.oldcopy', 'C.later', 'C.ready',
+        'C.none', 'C.own', 'C.chain', 'C.written', 'C.backup', 'C.line', 'C.record', 'C.slow', 'C.hook', 'C.junk', 'C.refresh', 'C.back', 'C.backup2', 'C.replace', 'C.backup3', 'C.back2', 'C.backup4', 'C.part', 'C.oldcopy', 'C.later', 'C.ready',
         'D.off', 'D.on', 'D.signin', 'D.windows', 'D.windows2', 'D.other', 'D.take', 'D.toggle',
         'F.exit', 'F.kept', 'F.copies', 'F.within', 'F.later', 'F.data',
         'M.run',
@@ -342,7 +344,10 @@ function Invoke-Collector([string]$Exe, [string]$InputText) {
         $line = 'proj', 'Opus', 'ctx 5%', '5h 7%' -join " $([char]0xB7) "
     }
     $rec = Read-Text $P.Record
-    if ($rec -and (Read-JsonText $rec).chain) { $line = 'my-own-line' }
+    if ($rec -and (Read-JsonText $rec).chain -and $Fake.Break -ne 'late') {
+        if ($rec -match 'Start-Sleep 60') { [IO.File]::SetLastWriteTimeUtc("$($P.Data)\spool\sessions\$($j.session_id).json", [DateTime]::UtcNow.AddSeconds(-5)) }
+        else { $line = 'my-own-line' }
+    }
     @{ ExitCode = 0; Output = "$line`n"; Ms = 1 }
 }
 

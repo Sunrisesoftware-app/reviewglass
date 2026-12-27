@@ -13,11 +13,11 @@ throwaway Windows in a window), checks what should be there after each step, and
 report. This PC's own ReviewGlass, Claude Code settings and registry are not touched.
 
 ```powershell
-pwsh scripts/install-test/run.ps1 -Tag v0.2.1 -From v0.2.0
+pwsh scripts/install-test/run.ps1 -Tag v0.2.2 -From v0.2.1
 ```
 
-That tests the release v0.2.1, a draft too if `gh` is signed in as an owner, and the
-upgrade to it from v0.2.0. It takes about two minutes (27.12.2026). Leave the sandbox's window alone while it
+That tests the release v0.2.2, a draft too if `gh` is signed in as an owner, and the
+upgrade to it from v0.2.1. It takes about two minutes (27.12.2026). Leave the sandbox's window alone while it
 works, and use the rest of the PC as usual.
 
 | Instead | What it tests |

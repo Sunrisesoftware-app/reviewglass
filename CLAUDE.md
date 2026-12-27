@@ -90,8 +90,8 @@ modules, connections and decisions; the spec is its prose.
 4. **`docs/adr/`** — the decisions, rendered from the Atlas model; `README.md` there is
    the index.
 5. **`docs/LESSONS.md`** — the pitfalls, with the story behind the rules above.
-6. **`docs/REVIEWGLASS-SPEC.md`** — the product and architecture specification (v0.7,
-   26.12.2026; 3 the product decisions D1-D11, 5.6 the line for other applications, 6.3
+6. **`docs/REVIEWGLASS-SPEC.md`** — the product and architecture specification (v0.8,
+   27.12.2026; 3 the product decisions D1-D11, 5.6 the line for other applications, 6.3
    the module contracts, 7 the roadmap in the owner's order, 8.2 how updates arrive). `docs/NAME-CLEARANCE.md` holds the name research.
 7. Atlas (optional but useful): system `reviewglass` — `atlas_get_workspace` for status
    and thread, `atlas_get_rationale` for the ADRs as the model holds them.
@@ -137,8 +137,8 @@ collector replaced it in `settings.json` on 11.9.2026.
   visible step in Settings > Claude Code with an undo; the installer places files only,
   the uninstaller runs `reviewglass.exe --remove-integration`). Steps 1-4 are built; step
   5, install, upgrade and uninstall on a clean Windows 11, was run in Windows Sandbox on
-  27.12.2026 (`scripts/install-test/`, about two minutes): 0.2.1 passed but for one finding,
-  a user's own status line lost where PowerShell is slow. Left: that, and the owner publishes.
+  27.12.2026 (`scripts/install-test/`, about two minutes). It found a user's own status line
+  lost where PowerShell is slow; 0.2.2 fixes that. Left: the owner publishes.
 - **Session 14 (25-26.12.2026), v0.2.0, an overnight session towards daily use**: the mark
   (adr.rg.043), Start with Windows (adr.rg.039), the housekeeping list (adr.rg.040; 003 and
   033 amended), an audit for hangs, recovery and changing screens (adr.rg.041, 042),
@@ -147,7 +147,9 @@ collector replaced it in `settings.json` on 11.9.2026.
 - **Session 15 (26.12.2026), v0.2.1**: the licences ship with the app, the install test, and
   what writing it from the code found: the settings backup, the key order, the uninstaller's
   order, one publisher (adr.rg.038 amended). Every deliberate exit leaves a line in the
-  stall log. None of it is observed on a running or installed build yet; spec v0.7.
+  stall log. Spec v0.7.
+- **Session 16 (27.12.2026), v0.2.2**: the install test's first real runs, and the status
+  line fix they led to. Spec v0.8.
 
 ## Layout
 

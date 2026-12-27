@@ -1,21 +1,29 @@
 # ReviewGlass — Product & Architecture Specification
 
-**Version:** 0.7
-**Date:** 2026-12-26
+**Version:** 0.8
+**Date:** 2026-12-27
 **Owner:** Petri Korhonen / Sunrise Software Oy
 **Status:** In use by the author. P0-P2, P4 (with P4b and P4c) and P6 done, P3 built;
 the glass locks to a Claude Code pane, gives it up when another window comes to the
 front, and has the diff window glued to its side. P9 (the glass in other applications)
-has its privacy line and its recorder; its lock waits on another means (7). P7 is built up
-to its last step, the installer's run on a clean Windows; the test for it is written and
-has not run in a real sandbox. The app is 0.2.1. The owner has used 0.2.0; what 0.2.1 adds
-is not yet observed on a running or an installed build. P6 with a real backend, P5 and P8
-wait.
+has its privacy line and its recorder; its lock waits on another means (7). P7 is built, and
+its installer has been run on a clean Windows, in Windows Sandbox (8.5); the owner's
+publishing of a release is left. The app is 0.2.2. P6 with a real backend, P5 and P8 wait.
 **Model:** Atlas system `reviewglass` (modules `rg.*`, decisions `adr.rg.001`-`044`).
 **Repository:** github.com/Sunrisesoftware-app/reviewglass, public since 2026-09-17 by
 the owner's decision. The name is kept (`adr.rg.008`, accepted 2026-11-13).
 The repo carries a copy of this document at `docs/REVIEWGLASS-SPEC.md`; this artifact is
 the source of truth.
+
+### What changed from v0.7
+
+One day (2026-12-27), version 0.2.2. No new decision.
+
+1. **The install test has run in a real sandbox** (8.5), and with it the installer, for the
+   first time: installs, the first start, Connect and Disconnect, uninstalls and upgrades.
+2. **A user's own chained status line gets five seconds, not one and a half** (6.3,
+   `statusline-collector`). The test found it lost on a clean Windows without Git Bash.
+   The session's figures are stored before that line is run.
 
 ### What changed from v0.6
 
@@ -631,9 +639,14 @@ Modules are specified in Atlas contract form: inputs, outputs, dependsOn.
 - **dependsOn:** none
 - **contract:** MUST always print a status line to stdout. `statusLine` is a
   single-value setting, so ReviewGlass takes over the user's status line entirely; if
-  the collector prints nothing the line goes blank. MUST complete in well under the
-  300 ms debounce window. MUST exit 0 on any internal failure, falling back to a
-  minimal status line. After its line is out and its record stored, it removes session
+  the collector prints nothing the line goes blank. Its own work MUST complete in well under
+  the 300 ms debounce window. A status line of the user's own, chained at Connect
+  (`adr.rg.038`), is run through the shell Claude Code would use and may take 5 s before
+  ReviewGlass's line stands in for it: the limit is for a command that never ends, not for
+  a slow one. The record is then stored before that command is run, because Claude Code
+  cancels a status line still running at the next update. MUST exit 0 on any internal
+  failure, falling back to a minimal status line. After its line is out and its record
+  stored, it removes session
   records older than a day, at most 50 a run, so the spool stays small whether or not the
   app runs. MUST store the payload verbatim and uninterpreted, so a field the
   app does not read yet is still there when it learns to. MUST refuse a session id that
@@ -1221,7 +1234,7 @@ Each phase is independently useful and independently shippable.
 | **P9** | The glass in other applications | `capture-engine`, `glass-window`, a reader of other applications' structure | **Started** (D9): the privacy line (`adr.rg.032`) and the recorder are built, and the glass already gives a locked pane up to a window in front and reads it by pixels (`adr.rg.033`). The owner's report of 2026-11-11 asks for another means before the lock is built: the box jumps with size changes, the column wavers with the text's width, Excel does not work, File Explorer's folder tree is not a box, overlapping windows confuse it. The plan as first written: a click in another application locks the glass to its reading area - a page's main content, an editor's text - as a click on a Code pane does, with Lock here and the box along the area's edges; where an application says nothing about its structure, the pixel column detector stays. Starts with a measurement of what Chrome, Edge, VS Code and the terminals expose, and the privacy line of `adr.rg.032`; the recorder that measures it is built (5.6) |
 | **P6b** | Hawk eye | `explain-service`, `explain-backend`, `diff-service` | **Vision.** A watcher through the P6 backend that reads the columns and the new code as they change and raises what looks wrong. A continuous send is a new privacy line (opt-in, per repository, denylist, payload disclosed) and needs its own decision before anything is built |
 | **P5** | Cache & PR panels | drawer tabs | Waits (D8). `prompt_cache` and `pr` surfaces rendered, absent-data paths verified |
-| **P7** | Packaging | `installer-integration`, the release workflow | **Steps 1-4 built** (2026-11-23): the version and About, Connect in Settings, the NSIS installer, the release workflow with winget's manifests; Start with Windows beside them (D11). **Step 5 is open:** the installer run on a clean Windows, and then the owner publishes the draft. Its test is written (8.5, 2026-12-26) and waits for Windows Sandbox on the owner's PC. Exit: clean install, upgrade and uninstall on a fresh Windows 11 machine; both collectors placed and replaced on upgrade; the settings step visible and undoable; the app's own toast identity; Stop ReviewGlass in the Start Menu; a release on GitHub and its winget manifest (D10) |
+| **P7** | Packaging | `installer-integration`, the release workflow | **Steps 1-4 built** (2026-11-23): the version and About, Connect in Settings, the NSIS installer, the release workflow with winget's manifests; Start with Windows beside them (D11). **Step 5:** the installer has been run on a clean Windows (8.5, 2026-12-27); the owner's publishing of a draft is left. Exit: clean install, upgrade and uninstall on a fresh Windows 11 machine; both collectors placed and replaced on upgrade; the settings step visible and undoable; the app's own toast identity; Stop ReviewGlass in the Start Menu; a release on GitHub and its winget manifest (D10) |
 | **P8** | Public release | — | A signed or documented installer, release notes. The name is kept (D4) and the repository is already public |
 | **v2** | macOS, Codex adapter | new `session-source` impl, ScreenCaptureKit backend | out of v1 scope |
 
@@ -1235,7 +1248,8 @@ mark, Start with Windows, one look, recovery, the audit for hangs, and the house
 list of 2026-10-04. What remains of it is the owner's look, and four things only a real
 machine can show: a sign-in with the switch on, a monitor unplugged, a real popped-out
 session window, and the installer. **0.2.1**, the same day, added no phase either: it is P7's
-step 5 prepared, and what preparing it found.
+step 5 prepared, and what preparing it found. **0.2.2** (2026-12-27) is step 5 run, and the
+one fault it found.
 
 ---
 
@@ -1383,8 +1397,9 @@ drafts too, in Windows Sandbox and writes a report.
   installs, deletes or writes checks first that it runs as the sandbox's own Windows user,
   or that its resolved paths are under the self-test's temp folder. The self-test proves
   the refusal.
-- **State (2026-12-26):** the self-test passes 143 of 143 against pretend machines. It has
-  never run in a real sandbox.
+- **State (2026-12-27):** run in Windows Sandbox on 0.2.1 and 0.2.2, about 90 seconds a run;
+  the figures are in the CHANGELOG. The sandbox runs everything elevated, where WebView2
+  takes a debugging port only from its policy under HKLM; the test sets that there.
 
 ---
 
@@ -1416,8 +1431,8 @@ drafts too, in Windows Sandbox and writes a report.
 | The dock's window is subclassed to hear of a changed screen | A fault there is a fault in the dock's own messages | tao passes on neither message, so there was no smaller way. The hook only signals, and the work is done later (`adr.rg.041`). Not yet observed with a real monitor change |
 | The Claude app's second window is not what was assumed | A lock stays while the glass reads another window | The rule needs a window with a caption and no owner; none was open to measure. If a popped-out one is different, the behaviour is what it was before (`adr.rg.033`, amended) |
 | The new look is wrong to the eye that uses it | The tool is worse where it was calm | The bars follow the theme and the halo stands still; contrast is measured, the look is not. The owner accepted `adr.rg.044` on 2026-12-26 with the build in use; the dark theme in the real windows is still to be looked at |
-| The sandbox image's own WebView2 is broken | The first silent install in the install test fails for the image's reason | By user reports (WebView2Feedback#5697, open) the runtime's files are there but not registered, and Microsoft's installer for it fails. The test records it, registers the runtime and goes on; how ReviewGlass's installer handles a missing runtime is then not proven |
-| The install test's expectations are read from source | A failed step may be a wrong expectation, not a fault | Until the first real run the report marks each such step, and the expectation is checked first (8.5) |
+| The sandbox image's own WebView2 is broken | The first silent install in the install test fails for the image's reason | Did not come up on 2026-12-27: the image had it registered. By user reports (WebView2Feedback#5697, open) the runtime's files are there but not registered, and Microsoft's installer for it fails. The test records it, registers the runtime and goes on; how ReviewGlass's installer handles a missing runtime is then not proven |
+| The install test's expectations are read from source | A failed step may be a wrong expectation, not a fault | The report marks each such step. In the first real runs (2026-12-27) every expectation held but one, and that one was the product's fault (8.5) |
 | A dependency is raised without its notices | The package would ship a notices file that is not true | `pnpm check` and CI fail until `pnpm notices` has been run on that branch, a Dependabot bump included. It needs `cargo-about` (8.1) |
 | The name is shared with unrelated products | A visitor finds someone else | Accepted (D4): the description and tagline say "for Claude Code"; the research is kept |
 | Scope creep into an IDE | Project never ships | Non-goals in 2.2 are binding |

@@ -4,6 +4,40 @@ Newest first. One entry per session; a session that ships several distinct thing
 sub-entries. What changed and *why*, with what was measured, so a later reader can tell
 a decision from a habit.
 
+## Session 16, 27.12.2026, version 0.2.2: the user's own status line is not lost
+
+**Why:** the first real install test (the entry below) found it lost. The owner chose to fix
+it before anything is published.
+
+**What** (`src-tauri/src/bin/statusline.rs`):
+- A status line of the user's own, kept at Connect, may take 5 s, not 1.5 s. The limit is for
+  a command that never ends; Claude Code's documentation states no limit of its own.
+- With such a line, the session's figures are stored before it is run, not after. Claude Code
+  cancels a status line still running at the next update, and a slow one would have taken the
+  quota figures with it.
+
+**In the install test:** every one of three calls must print the user's line, not one of
+three; a new step, `C.slow`, uses a line of 2.5 s and one that never ends, so the answer does
+not hang on the machine's speed; the test closes its own window at the end (the sandbox shut
+down but left it open, and the next run refused to begin).
+
+**Measured in Windows Sandbox**, on an installer built here:
+
+| | 0.2.1 | 0.2.2 |
+|---|---|---|
+| The user's line through PowerShell, three calls | lost 3 of 3 | printed 3 of 3 (1.1-1.6 s) |
+| A line of 2.5 s | lost | printed (3.8 s) |
+| A line that never ends | ReviewGlass's own after 1.5 s | ReviewGlass's own after 5.0 s |
+| The figures stored before the end of that | 0.0 s | 5.0 s |
+
+The whole test: 139 passed, 0 failed with the upgrade from 0.2.1 (before `C.slow` was
+added), 89 passed, 0 failed without an upgrade (with it).
+
+**Checked:** `cargo test` 277 passed, clippy, fmt, `pnpm check`; `-SelfTest` 148 of 148 in
+PowerShell 7.7.1 and 5.1.
+
+**Not verified:** a real Claude Code session with a slow line of the user's own.
+
 ## Session 16, 27.12.2026, the install test in a real sandbox: P7 step 5 run
 
 **Why:** the owner enabled Windows Sandbox. No ReviewGlass installer had ever been run.
@@ -30,7 +64,7 @@ over a running older version. The Restart Manager's exit line was seen (`quit
 by=restart-manager`). The sandbox image had a registered WebView2 (159.0.4402.78), so the
 fault feared from WebView2Feedback#5697 did not come up.
 
-**Found, not fixed: a user's own status line can be lost.** With Connect set to keep it and no
+**Found (fixed in 0.2.2, above): a user's own status line can be lost.** With Connect set to keep it and no
 Git Bash on the machine, the collector runs it through PowerShell and gives it 1.5 s. In the
 sandbox PowerShell alone took 1.29-1.85 s to print one word (0.16 s on the owner's PC), so 5 of
 6 calls printed ReviewGlass's line instead. The step passes when one call in three is in time,

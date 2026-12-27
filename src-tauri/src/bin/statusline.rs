@@ -36,8 +36,10 @@ use reviewglass_lib::session::payload::{SpoolRecord, StatusLine};
 use reviewglass_lib::{integration, spool};
 
 /// How long a chained status line of the user's own may take before ReviewGlass's own
-/// line stands in for it.
-const CHAIN_TIMEOUT: Duration = Duration::from_millis(1500);
+/// line stands in for it. It is there for a command that never ends, not to hurry a slow
+/// one: Claude Code sets no limit of its own. At 1.5 s the user's line was lost on a clean
+/// Windows without Git Bash, where PowerShell alone took 1.3-1.9 s (27.12.2026).
+const CHAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn main() {
     let mut raw = String::new();
@@ -56,19 +58,28 @@ fn main() {
             StatusLine::default()
         }
     };
-    let line = integration::read_record()
-        .chained_command()
-        .and_then(|cmd| run_chained(&cmd, &raw, CHAIN_TIMEOUT))
+    let chained = integration::read_record().chained_command();
+    // Claude Code cancels a status line that is still running when the next update comes.
+    // A slow line of the user's own must not take the session's figures with it, so they
+    // are stored before it is run.
+    if chained.is_some() {
+        store(&status);
+    }
+    let line = chained
+        .as_deref()
+        .and_then(|cmd| run_chained(cmd, &raw, CHAIN_TIMEOUT))
         .unwrap_or_else(|| render(&status));
 
-    // Print before storing. If the write below somehow blocks or fails, the user still
-    // has a status line.
+    // With nothing to wait for, print before storing: if the write somehow blocks or
+    // fails, the user still has a status line.
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
 
-    store(&status);
+    if chained.is_none() {
+        store(&status);
+    }
     if let Some(dir) = spool::sessions_dir() {
         prune(&dir, SystemTime::now());
     }

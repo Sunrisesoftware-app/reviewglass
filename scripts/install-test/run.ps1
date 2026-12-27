@@ -192,6 +192,13 @@ if ($report) {
     Write-Host "Report:   $(Join-Path $Out 'report.md')"
     Write-Host "Evidence: $(Join-Path $Out 'evidence')"
 }
-if ($Close -eq 'Always' -or ($Close -eq 'OnSuccess' -and $code -eq 0)) { Write-TextAtomic (Join-Path $Out 'close.txt') 'close' }
+if ($Close -eq 'Always' -or ($Close -eq 'OnSuccess' -and $code -eq 0)) {
+    # The sandbox shuts itself down, but its window stays, empty, and no other sandbox can be
+    # opened while it does. None was open when this began, so the one there now is ours.
+    Write-TextAtomic (Join-Path $Out 'close.txt') 'close'
+    $clock.Restart()
+    while ((Get-Process -Name 'vmmemWindowsSandbox' -ErrorAction SilentlyContinue) -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 500 }
+    Get-Process -Name 'WindowsSandboxClient', 'WindowsSandboxRemoteSession' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
 elseif (Test-SandboxOpen) { Write-Host 'The sandbox is left open. Closing its window deletes everything in it; the report stays.' }
 exit $code
